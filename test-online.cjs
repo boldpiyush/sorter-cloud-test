@@ -1,0 +1,66 @@
+'use strict';
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path');
+const readFile=f=>fs.readFileSync(path.join(__dirname,f),'utf8');
+function mockDOM(){
+ const elements=new Map(),events={};
+ function el(){return {open:false,inert:false,hidden:false,textContent:'',innerHTML:'',dataset:{},classList:{add(){},remove(){},toggle(){}},addEventListener(){},querySelector(){return null},querySelectorAll(){return []},focus(){},append(){},setAttribute(){},showModal(){this.open=true},close(){this.open=false}}}
+ return {querySelector(s){if(!elements.has(s))elements.set(s,el());return elements.get(s)},querySelectorAll(){return []},addEventListener(k,f){(events[k]??=[]).push(f)},createElement:el,body:el(),events};
+}
+(async()=>{
+ const requests=[];let remote=null;
+ const cloud=vm.createContext({TextEncoder,AbortSignal,Date,fetch:async(url,opts)=>{
+  const u=new URL(url);requests.push({method:opts.method||'GET',path:u.pathname});
+  assert.ok(opts.headers.apikey.startsWith('sb_publishable_'));
+  let result;
+  if(u.pathname.endsWith('/token'))result={access_token:'test-only',refresh_token:'test-refresh',expires_in:3600,user:{id:'test-user',email:'test@example.com'}};
+  else{assert.equal(opts.headers.Authorization,'Bearer test-only');
+   if(opts.method==='POST'){assert.equal(remote,null);remote=JSON.parse(opts.body);result=[{revision:remote.revision}]}
+   else if(opts.method==='PATCH'){assert.equal(u.searchParams.get('owner_id'),'eq.test-user');if(u.searchParams.get('revision')!=='eq.'+remote.revision)result=[];else{remote=JSON.parse(opts.body);result=[{revision:remote.revision}]}}
+   else{assert.equal(u.searchParams.get('owner_id'),'eq.test-user');result=remote?[remote]:[]}
+  }
+  return {ok:true,status:200,text:async()=>JSON.stringify(result)};
+ }});
+ vm.runInContext(readFile('cloud.js')+'\nglobalThis.api=SorterCloud;',cloud);
+ await cloud.api.login('test@example.com','mock-password');assert.equal(await cloud.api.load(),null);
+ assert.equal(await cloud.api.save({version:1},null),1);
+ assert.equal(await cloud.api.save({version:1},1),2);
+ await assert.rejects(()=>cloud.api.save({version:1},1),e=>e.conflict===true);
+ assert.equal((await cloud.api.load()).revision,2);
+ await assert.rejects(()=>cloud.api.save({large:'x'.repeat(4*1024*1024)},2),/4 MB/);
+ cloud.api.signout();await assert.rejects(()=>cloud.api.load(),/Sign in first/);console.log('PASS: mock login, owner filter, revision conflict, size cap and signout');
+
+ const dom=mockDOM(),desktop=vm.createContext({console,structuredClone,Date,Intl,Map,Set,crypto:require('crypto').webcrypto,document:dom,window:{addEventListener(){}},setInterval(){},setTimeout(){},clearTimeout(){},confirm(){return true},SorterCloud:{user:()=>null}});
+ vm.runInContext(readFile('app.js').split('(async()=>{try{db=await openDB();')[0],desktop);
+ vm.runInContext(readFile('cloud-desktop.js'),desktop);
+ const snapshot=vm.runInContext(`state=fresh();
+ state.people=[{id:'p1',name:'Akash',job:'Worker',joined:'2026-01-01',mode:'salary',salary:10000,notes:'Note',docs:[{data:'confidential attachment'}],photo:'private-photo'},{id:'p2',name:'Other',job:'',joined:'2026-01-01',mode:'salary',salary:0,docs:[]}];
+ state.salaryEntries={p1:[{id:'s1',date:'2026-11-26',base:10000,extras:0,amount:14000},{id:'s2',date:'2026-12-20',base:10000,extras:0,amount:10000}]};
+ state.payroll={'p2|2026-11':{base:1000,extras:0,paid:1200,notes:'legacy'}};
+ state.purchases=[{id:'m1',date:'2026-11-26',personId:'',contact:'Ram',groupId:'a',item:'Cement',qty1:300,rate:80,price:24000,paid:30000,notes:''},{id:'m2',date:'2026-12-20',personId:'',contact:'Ram',groupId:'a',item:'Bricks',qty1:1000,rate:12,price:12000,paid:30000,notes:''},{id:'m3',date:'2026-12-20',personId:'',contact:'Ram',groupId:'b',item:'Other',qty1:null,rate:null,price:1,paid:0,notes:''}];
+ state.receivables=[{id:'r1',date:'2026-11-26',personId:'',contact:'Ram',groupId:'a',partyName:'Ramu',moneyMethod:'upi',moneyDetails:'',amount:13000,notes:'',payments:[]},{id:'r2',date:'2026-12-20',personId:'',contact:'Ram',groupId:'a',partyName:'Ramu',moneyMethod:'cash',moneyDetails:'',amount:5000,notes:'',payments:[]}];
+ const projected=window.SorterDesktopCloud.projection(state);
+ JSON.stringify(projected)`,desktop);
+ const data=JSON.parse(snapshot);
+ assert.equal(data.mobileProjection,'sorter-v28');assert(!snapshot.includes('confidential attachment'));assert(!snapshot.includes('private-photo'));
+ assert.equal(data.salaryEntries.p2[0].base,1000);
+ assert.equal(data.purchases[0].quantity,300);
+ assert.equal(data.receivables[0].moneyDetails,'');assert.equal(vm.runInContext('state.people[0].docs.length',desktop),1);
+ assert.match(vm.runInContext('window.SorterDesktopCloud.settingsHTML()',desktop),/Connect mobile view/);
+ console.log('PASS: V28 projection, legacy payroll, quantity, blank UPI, private files excluded, laptop state unchanged');
+
+ const mobileDOM=mockDOM(),mobile=vm.createContext({document:mobileDOM,window:{addEventListener(){},scrollTo(){}},setInterval(){},Intl,Date,console,location:{reload(){}}});
+ vm.runInContext(readFile('mobile.js')+'\nglobalThis.test={load:x=>{data=validate(x)},select:(t,id)=>{tab=t;selected=id;selectedMonth="";showTotals=true;return detail()},run:(k,rows)=>[...running(rows,k)],groups,overview};',mobile);
+ mobile.test.load(data);
+ assert.match(mobile.test.select('people','p1'),/\+₹4,000\.00/);
+ assert.equal(mobile.test.run('people',data.salaryEntries.p1)[1][1],400000);
+ assert.equal(mobile.test.run('materials',data.purchases.slice(0,2))[1][1],2400000);
+ assert.match(mobile.test.select('materials','c:a'),/\+₹24,000\.00/);
+ assert.equal(mobile.test.groups('materials').length,2);
+ assert.match(mobile.test.select('parties','c:a'),/₹18,000\.00/);
+ assert.match(mobile.test.select('parties','c:a'),/Ramu/);
+ assert.match(mobile.test.select('parties','c:a'),/November 2026/);
+ assert.throws(()=>mobile.test.load({...data,mobileProjection:'old'}),/Older cloud copy/);
+ assert.match(mobile.test.overview(),/Active people/);
+ console.log('PASS: mobile rendered salary +4,000, material +24,000, Party 18,000, same-name isolation and month filters');
+ console.log('All tests are mocked; no real accounts, cloud endpoint or client records accessed.');
+})().catch(e=>{console.error(e);process.exitCode=1});

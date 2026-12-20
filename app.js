@@ -11,6 +11,45 @@ let lastIndiaDay=today();
 const uid=()=>crypto.randomUUID?.()||Date.now().toString(36)+Math.random().toString(36).slice(2);
 const money=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2}).format(n||0);
 const dateLabel=d=>d?d.split('-').reverse().join('/'):'—';
+// The native date input's visible format follows the browser's locale. Keep the
+// visible editor in DD/MM/YYYY, and store validated ISO civil dates internally.
+function parseDateInput(value){
+ const raw=String(value??'').trim();
+ if(civilValid(raw))return raw;
+ const m=raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/)||raw.match(/^(\d{2})(\d{2})(\d{4})$/);
+ if(!m)return '';
+ const iso=m[3]+'-'+m[2].padStart(2,'0')+'-'+m[1].padStart(2,'0');
+ return civilValid(iso)?iso:'';
+}
+function dateEditor(n,v,extra=''){
+ const iso=parseDateInput(v),display=iso?dateLabel(iso):String(v??'');
+ return `<div class="date-field"><input name="${esc(n)}" type="text" data-date inputmode="numeric" maxlength="10" autocomplete="off" placeholder="DD/MM/YYYY" title="DD/MM/YYYY" value="${esc(display)}" ${extra}><button type="button" class="calendar-button" data-action="open-date-picker" aria-label="Choose date from calendar" title="Open calendar"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="6" width="16" height="15" rx="1"/><path d="M8 3v6M16 3v6M4 11h16"/></svg></button><input type="date" data-date-native class="date-native-picker" tabindex="-1" aria-hidden="true" value="${esc(iso)}"></div>`;
+}
+function validateDateField(el,normalize=false){
+ const raw=el.value.trim(),iso=parseDateInput(raw);
+ el.setCustomValidity(el.disabled||iso||!el.required&&!raw?'':'Enter a valid date in DD/MM/YYYY format.');
+ if(iso&&normalize)el.value=dateLabel(iso);
+ const picker=el.closest?.('.date-field')?.querySelector('[data-date-native]');
+ if(picker&&picker.value!==iso)picker.value=iso;
+ return !!iso||!el.required&&!raw;
+}
+function openDatePicker(button){
+ const wrap=button.closest('.date-field'),picker=wrap?.querySelector('[data-date-native]'),visible=wrap?.querySelector('[data-date]');
+ if(!picker||!visible)return;
+ picker.value=parseDateInput(visible.value);
+ try{if(typeof picker.showPicker==='function'){picker.showPicker();return}}catch{}
+ // On browsers without showPicker, expose the native clickable picker target;
+ // manual DD/MM/YYYY entry always remains available.
+ picker.classList.add('date-native-fallback');picker.focus();picker.click();
+}
+function onDateEditorEvent(e){
+ const t=e.target;
+ if(t.matches?.('[data-date-native]')){
+  const visible=t.closest('.date-field')?.querySelector('[data-date]');
+  if(visible){visible.value=civilValid(t.value)?dateLabel(t.value):'';validateDateField(visible);visible.dispatchEvent(new Event('input',{bubbles:true}));}
+ }else if(t.matches?.('[data-date]'))validateDateField(t,e.type==='change'||/^\d{8}$/.test(t.value.trim()));
+}
+
 const ungroup=v=>typeof v==='string'?v.replace(/,/g,'').trim():v;
 const numericValue=v=>Number(ungroup(v));
 function formatIndianInput(value){
@@ -22,17 +61,17 @@ function formatIndianInput(value){
   if(parts){const [,sign,whole,frac='',exponent]=parts,digits=whole+frac,pos=whole.length+Number(exponent);
    raw=sign+(pos<=0?'0.'+'0'.repeat(-pos)+digits:pos>=digits.length?digits+'0'.repeat(pos-digits.length):digits.slice(0,pos)+'.'+digits.slice(pos));}
  }
- if(!/^-?\d*(?:\.\d*)?$/.test(raw))return String(value);
- const negative=raw.startsWith('-'),body=negative?raw.slice(1):raw,dot=body.indexOf('.'),whole=dot<0?body:body.slice(0,dot),fraction=dot<0?'':body.slice(dot);
+ if(!/^[+-]?\d*(?:\.\d*)?$/.test(raw))return String(value);
+ const sign=/^[+-]/.test(raw)?raw[0]:'',body=sign?raw.slice(1):raw,dot=body.indexOf('.'),whole=dot<0?body:body.slice(0,dot),fraction=dot<0?'':body.slice(dot);
  const grouped=whole.length>3?whole.slice(0,-3).replace(/\B(?=(\d{2})+(?!\d))/g,',')+','+whole.slice(-3):whole;
- return (negative?'-':'')+grouped+fraction;
+ return sign+grouped+fraction;
 }
 function validateNumberField(el){
  if(el.disabled||el.readOnly){el.setCustomValidity('');return true}
  const raw=ungroup(el.value),get=k=>el.getAttribute?.(k),n=numericValue(raw),min=get('min'),max=get('max'),step=get('step');
  let error='';
  if(raw===''){if(el.required)error='Enter an amount.'}
- else if(!/^-?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)||!Number.isFinite(n))error='Enter a valid number.';
+ else if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(raw)||!Number.isFinite(n))error='Enter a valid number.';
  else if(min!==null&&min!==undefined&&n<Number(min))error='Enter a number of at least '+formatIndianInput(min)+'.';
  else if(max!==null&&max!==undefined&&n>Number(max))error='Enter a number no greater than '+formatIndianInput(max)+'.';
  else if(step==='0.01'&&((raw.split('.')[1]||'').replace(/0+$/,'').length>2))error='Use up to two decimal places.';
@@ -47,44 +86,16 @@ function formatNumberField(el){
  }
  validateNumberField(el);
 }
-function setNumberField(el,value){el.value=formatIndianInput(value);validateNumberField(el)}
+function setNumberField(el,value){el.value=formatIndianInput(el.name==='pending'&&numericValue(value)>0?'+'+ungroup(value):value);validateNumberField(el)}
 const amt=n=>Math.round((numericValue(n)||0)*100)/100;
-const fresh=()=>({version:1,people:[],purchases:[],attendance:{},payroll:{},receivables:[]});
+const fresh=()=>({version:1,people:[],purchases:[],attendance:{},payroll:{},salaryEntries:{},receivables:[]});
 let state=fresh(),db,route='dashboard',day=today(),month=today().slice(0,7),year=today().slice(0,4),period='month',search='',expanded=new Set(),selectedPerson=null,toastTimer,writeQueue=Promise.resolve(),writing=false;
 const pages={dashboard:'Dashboard',employees:'Employees',material:'Material',receivables:'Party'};
 const icons={save:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M4 3h13l4 4v14H3V3z"/><path d="M7 3v7h10V3M7 21v-7h10v7"/></svg>',plus:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M12 3v18M3 12h18"/></svg>'};
 function toast(t){$('#toast').textContent=t;$('#toast').classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('#toast').classList.remove('show'),3200)}
-// Never open another account's local database. The original V18 store is untouched.
-let revision=null,dirty=false,generation=0,cloudBusy=false,cloudBlocked=false,started=false,syncTimer;
-function openDB(){return new Promise((res,rej)=>{let r=indexedDB.open('sorter-cloud-v1-'+SorterCloud.user().id,1);r.onupgradeneeded=()=>r.result.createObjectStore('workspace');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+function openDB(){return new Promise((res,rej)=>{let r=indexedDB.open('sorter-local-v1',1);r.onupgradeneeded=()=>r.result.createObjectStore('workspace');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
 function read(){return new Promise((res,rej)=>{let r=db.transaction('workspace').objectStore('workspace').get('main');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
-function cloudStatus(message){$('#saveStatus').textContent=message}
-function queueLocal(snapshot){writeQueue=writeQueue.catch(()=>{}).then(()=>new Promise((res,rej)=>{let tx=db.transaction('workspace','readwrite');tx.objectStore('workspace').put(snapshot,'main');tx.oncomplete=res;tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error)}));return writeQueue}
-function persist(){dirty=true;generation++;const snapshot={data:structuredClone(state),revision,dirty:true};cloudStatus('Saving locally…');return queueLocal(snapshot).then(()=>{cloudStatus(cloudBlocked?'✓ Saved locally · cloud conflict':'✓ Saved locally · waiting for cloud');scheduleSync()}).catch(e=>{cloudBlocked=true;cloudStatus('⚠ Local save failed — export a backup now');toast('Local save failed. Export a backup.');throw e})}
-function scheduleSync(){clearTimeout(syncTimer);syncTimer=setTimeout(syncCloud,800)}
-async function syncCloud(){
- if(!started||!dirty||cloudBusy||cloudBlocked)return;
- cloudBusy=true;const sentGeneration=generation;const snapshot=structuredClone(state);const expected=revision;
- try{
-  await writeQueue;cloudStatus('Syncing to cloud…');
-  const next=await SorterCloud.save(snapshot,expected);revision=next;
-  if(sentGeneration===generation)dirty=false;
-  await queueLocal({data:structuredClone(state),revision,dirty});
-  cloudStatus(dirty?'✓ Saved locally · waiting for cloud':'✓ Saved locally & synced');
- }catch(e){
-  if(e.conflict||e.status===409){cloudBlocked=true;cloudStatus('⚠ Cloud conflict — local data retained');toast('Cloud conflict. Export a backup before resolving.')}
-  else{cloudStatus('✓ Local data retained · cloud pending: '+e.message)}
- }finally{cloudBusy=false;if(dirty&&!cloudBlocked&&sentGeneration!==generation)scheduleSync()}
-}
-window.addEventListener('online',()=>scheduleSync());
-setInterval(()=>{if(dirty&&!cloudBlocked)syncCloud()},20000);
-async function reloadCloud(){
- if(cloudBusy)return toast('Wait for synchronization to finish.');
- if(!confirm('Replace this account’s local records with the cloud copy? Export a backup first.'))return;
- try{cloudBusy=true;const before=generation;const row=await SorterCloud.load();if(before!==generation)throw Error('Local changes detected; retry after saving.');if(!row)throw Error('No cloud copy exists. Local data retained.');const next=validate(row.data);
- await queueLocal({data:next,revision:row.revision,dirty:false});state=next;revision=row.revision;dirty=false;cloudBlocked=false;generation++;modal.close();render();cloudStatus('✓ Synced from cloud');toast('Cloud copy loaded')}
- catch(e){toast(e.message)}finally{cloudBusy=false}
-}
+function persist(){const snapshot=structuredClone(state);$('#saveStatus').textContent='Saving locally…';writeQueue=writeQueue.catch(()=>{}).then(()=>new Promise((res,rej)=>{let tx=db.transaction('workspace','readwrite');tx.objectStore('workspace').put(snapshot,'main');tx.oncomplete=res;tx.onerror=()=>rej(tx.error);tx.onabort=()=>rej(tx.error)}));return writeQueue.then(()=>{$('#saveStatus').textContent='✓ Saved on this laptop';try{window.SorterDesktopCloud?.afterCommit()}catch(err){console.warn('Mobile publication scheduling failed',err)}}).catch(e=>{$('#saveStatus').textContent='⚠ Save failed — export a backup now';toast('Local save failed. Export a backup.');throw e})}
 function changed(){render();return persist().catch(()=>{})}
 const person=id=>state.people.find(p=>p.id===id);
 const name=id=>person(id)?.name||'Unknown person';
@@ -93,29 +104,69 @@ const active=p=>!p.archived;
 const payrollKey=(id,m)=>id+'|'+m;
 function eligible(p,m){return (!p.joined||p.joined.slice(0,7)<=m)&&(!p.archivedDate||p.archivedDate.slice(0,7)>=m)}
 function pay(p,m){return state.payroll[payrollKey(p.id,m)]||{base:salaried(p)&&eligible(p,m)?p.salary:0,extras:0,paid:0,notes:''}}
-function payDue(r){return amt(r.base+r.extras-r.paid)}
+function payDue(r){return amt(r.paid-r.base-r.extras)}
+// V23: one explicitly recorded salary charge and payment per dated row.
+const salaryDate=r=>r.date||r.legacyMonth+'-01';
+const salaryChronological=list=>[...list].sort((a,b)=>salaryDate(a).localeCompare(salaryDate(b)));
+const salaryDelta=r=>cents(r.amount)-cents(r.base)-cents(r.extras);
+function salaryRows(id,workspace=state){
+ if(workspace.salaryEntries&&Object.hasOwn(workspace.salaryEntries,id))return workspace.salaryEntries[id];
+ // Migrate only the explicit saved historical amounts. Charge each legacy month once.
+ const result=[];
+ for(const [key,r] of Object.entries(workspace.payroll).filter(([k])=>k.startsWith(id+'|')).sort(([a],[b])=>a.localeCompare(b))){
+  const m=key.split('|')[1],h=paymentData(r);
+  const rows=h.paymentEntries.map(x=>({id:'legacy_'+m+'_'+x.id,date:x.date,base:0,extras:0,amount:x.amount,legacyMonth:m}));
+  if(h.openingPaid>0||!rows.length){
+   if(h.openingPaid>0||r.base||r.extras)rows.unshift({id:'legacy_'+m+'_opening',date:r.openingDate||'',base:r.base,extras:r.extras,amount:h.openingPaid,legacyMonth:m});
+  }else{
+   const first=salaryChronological(rows)[0];first.base=r.base;first.extras=r.extras;
+  }
+  result.push(...rows);
+ }
+ return result;
+}
+function saveSalaryRows(id,rows){
+ if(!state.salaryEntries)state.salaryEntries={};
+ Object.defineProperty(state.salaryEntries,id,{value:rows,writable:true,enumerable:true,configurable:true});
+}
+function salaryTotals(list){
+ let salary=0,extras=0,payment=0;
+ for(const r of list){salary+=cents(r.base);extras+=cents(r.extras);payment+=cents(r.amount)}
+ return {base:salary/100,extras:extras/100,paid:payment/100,pending:(payment-salary-extras)/100};
+}
+function salaryDefault(p,rows=salaryRows(p.id)){
+ const last=salaryChronological(rows).reverse().find(r=>r.base>0);
+ return last?.base??(salaried(p)?p.salary:0);
+}
+function salaryRunningBalances(list){
+ const result=new Map();let balance=0;
+ for(const row of salaryChronological(list)){balance+=salaryDelta(row);result.set(row.id,balance)}
+ return result;
+}
+function salaryPriorBalance(list,id,date){
+ const i=id?list.findIndex(r=>r.id===id):list.length;
+ return list.reduce((sum,r,j)=>r.id!==id&&(salaryDate(r)<date||salaryDate(r)===date&&j<i)?sum+salaryDelta(r):sum,0);
+}
 const pencil='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m15 5 4 4M4 20l4.5-1 12-12a2.8 2.8 0 0 0-4-4l-12 12L4 20z"/></svg>';
 const validPhoto=v=>typeof v==='string'&&v.length<=1500000&&/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(v);
-function avatar(photo){return `<span class="avatar${validPhoto(photo)?' has-photo':''}">${validPhoto(photo)?`<img src="${esc(photo)}" alt="">`:''}</span>`}
-function personCell(p){return `<div class="person">${avatar(p.photo)}<div><div class="person-name"><b>${esc(p.name)}</b></div>${p.archived?'<div style="margin-top:5px"><span class="pill">Archived</span></div>':''}</div></div>`}
+function personCell(p){return `<div class="person"><div><div class="person-name"><b>${esc(p.name)}</b></div>${p.archived?'<div style="margin-top:5px"><span class="pill">Archived</span></div>':''}</div></div>`}
 function header(title,sub,add=''){return `<div class="pagehead"><div><h1>${title}</h1><div class="sub">${sub}</div></div><div class="tools">${add?`<button class="iconbtn" data-action="${add}" aria-label="Add person" title="Add person">${icons.plus}</button>`:''}</div></div>`}
 function empty(t,desc,action,label){return `<div class="empty"><h2>${t}</h2><p>${desc}</p>${action?`<button class="primary" data-action="${action}">${label}</button>`:''}</div>`}
 function metric(label,value,detail=''){return `<div class="metric"><div class="label">${label}</div><div class="value">${value}</div><small>${detail}</small></div>`}
 function table(headers,rows){return `<div class="tablewrap"><table class="records"><thead><tr>${headers.map(h=>`<th>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`}
 function dashboard(){
- const people=state.people.filter(active),m=today().slice(0,7),salary=state.people.filter(p=>eligible(p,m)&&(salaried(p)||state.payroll[payrollKey(p.id,m)])).map(p=>pay(p,m)),materialBalance=materialTotals(state.purchases).pending;
- return header('Dashboard',dateLabel(today()))+`<div class="body"><div class="cards dashboard-cards">${metric('Active people',people.length,'Employee and custom records')}${metric('Salary pending',money(salary.reduce((a,r)=>a+Math.max(0,payDue(r)),0)),'Current month')}${metric('Money to receive',money(receivableTotals(state.receivables).due),'Owed to the company')}${metric('Material pending',money(materialBalance),materialBalance<0?'Net excess credit':'Debit − Credit')}</div><div class="split dashboard-panels"><div class="panel"><h2>Employees</h2><p class="muted">Manage employee balances, advances and payments.</p><button class="primary" data-nav="employees">Open employee board</button></div><div class="panel"><h2>Material</h2><p class="muted">Track material quantities, debit and credit.</p><button data-nav="material">Open material ledger</button></div><div class="panel"><h2>Party</h2><p class="muted">Track party balances and payment methods.</p><button data-nav="receivables">Open Party ledger</button></div></div></div>`;
+ const people=state.people.filter(active),salary=state.people.map(p=>salaryTotals(salaryRows(p.id))),materialBalance=materialTotals(state.purchases).pending;
+ return header('Dashboard',dateLabel(today()))+`<div class="body"><div class="cards dashboard-cards">${metric('Active people',people.length,'Employee and custom records')}${metric('Salary pending',materialBalanceText(cents(salary.reduce((a,r)=>a+Math.min(0,r.pending),0))),'Outstanding across employees')}${metric('Money to receive',money(receivableTotals(state.receivables).due),'Owed to the company')}${metric('Material pending',materialBalanceText(cents(materialBalance)),materialBalance>0?'Excess given':'Give − Total balance')}</div><div class="split dashboard-panels"><div class="panel"><h2>Employees</h2><p class="muted">Manage employee balances, advances and payments.</p><button class="primary" data-nav="employees">Open employee board</button></div><div class="panel"><h2>Material</h2><p class="muted">Track quantity, rate, total balance and money given.</p><button data-nav="material">Open material ledger</button></div><div class="panel"><h2>Party</h2><p class="muted">Track party balances and payment methods.</p><button data-nav="receivables">Open Party ledger</button></div></div></div>`;
 }
-function salarySummary(r){return `<span class="dot ${payDue(r)<=0?'green':'amber'}"></span>${money(amt(r.base+r.extras))}<div class="muted salary-summary">${payDue(r)>0?'Pending '+money(payDue(r)):payDue(r)<0?'Overpaid '+money(-payDue(r)):'Paid'}</div>`}
+function salarySummary(p,rows){const balance=salaryTotals(rows).pending;return `<span class="dot ${balance>=0?'green':'amber'}"></span>${money(salaryDefault(p,rows))}<div class="salary-summary">Pending ${materialBalanceText(cents(balance))}</div>`}
 function deleteButton(action,id,label="Delete"){return `<button type="button" class="mini danger delete-action" data-action="${action}" data-id="${id}">${label}</button>`}
 function employees(){
- const list=state.people.filter(p=>[p.name,p.job||''].some(v=>v.toLowerCase().includes(search.toLowerCase())));
+ const list=state.people.filter(p=>[p.name,p.job||''].some(v=>v.toLowerCase().includes(search.toLowerCase()))).sort((a,b)=>a.joined.localeCompare(b.joined)).reverse();
  const rows=list.map(p=>{
-  const r=pay(p,month),hasSalary=salaried(p)||state.payroll[payrollKey(p.id,month)];
-  return `<tr><td class="namecell">${personCell(p)}</td><td>${esc(p.job||'—')}</td><td><div data-salary-summary="${p.id}">${hasSalary?salarySummary(r):'Custom'}</div></td><td class="notes-cell"><textarea class="employee-note" data-note-id="${p.id}" aria-label="Notes for ${esc(p.name)}" rows="1" placeholder="Write something here…">${esc(p.notes)}</textarea></td><td><div class="inline employee-actions"><button type="button" class="mini" data-action="employee-history" data-id="${p.id}">History</button><button type="button" class="mini" data-action="edit-person" data-id="${p.id}">Edit</button>${deleteButton('employee-delete-menu',p.id)}</div></td></tr>`;
+  const r=salaryRows(p.id),hasSalary=salaried(p)||r.length>0,hasLedgerHistory=state.purchases.some(x=>x.personId===p.id)||state.receivables.some(x=>x.personId===p.id);
+  return `<tr><td class="nowrap">${dateLabel(p.joined)}</td><td class="namecell">${personCell(p)}</td><td>${esc(p.job||'—')}</td><td><div data-salary-summary="${p.id}">${hasSalary?salarySummary(p,r):'Custom'}</div></td><td class="notes-cell"><textarea class="employee-note" data-note-id="${p.id}" aria-label="Notes for ${esc(p.name)}" rows="1" placeholder="Write something here…">${esc(p.notes)}</textarea></td><td><div class="inline employee-actions"><button type="button" class="mini" data-action="salary-sheet" data-id="${p.id}">Payments</button>${hasLedgerHistory?`<button type="button" class="mini" data-action="employee-history" data-id="${p.id}">History</button>`:''}<button type="button" class="mini" data-action="edit-person" data-id="${p.id}">Edit</button>${deleteButton('employee-delete-menu',p.id)}</div></td></tr>`;
  }).join('');
- const monthLabel=civil(month+'-01').toLocaleDateString('en-IN',{timeZone:'UTC',month:'long',year:'numeric'});
- return header('Employees Data',monthLabel,'add-person')+`<div class="body"><div class="filters"><input class="search" id="search" placeholder="Search name or job title" value="${esc(search)}" aria-label="Search employees"><label>Salary month <input type="month" id="month" value="${month}" max="${today().slice(0,7)}" aria-label="Salary month"></label></div>${list.length?table(['Name','Job title','Salary','Notes','Action'],rows):empty(search?'No matching people':'No people added yet',search?'Try another name or job title.':'Add a worker, co-worker or any custom person.','add-person','+ Add person')}</div>`;
+ return header('Employees Data','All dates','add-person')+`<div class="body"><div class="filters"><input class="search" id="search" placeholder="Search name or job title" value="${esc(search)}" aria-label="Search employees"></div>${list.length?table(['Date joined','Name','Job title','Salary','Notes','Action'],rows):empty(search?'No matching people':'No people added yet',search?'Try another name or job title.':'Add a worker, co-worker or any custom person.','add-person','+ Add person')}</div>`;
 }
 
 
@@ -128,24 +179,59 @@ const receiptCents=r=>r.payments.reduce((sum,p)=>sum+cents(p.amount),0);
 const hasPartyAmount=r=>typeof r.amount==='number'&&Number.isFinite(r.amount)&&r.amount>0;
 const remainingCents=r=>hasPartyAmount(r)?cents(r.amount)-receiptCents(r):null;
 const debtorName=r=>r.personId?name(r.personId):r.contact;
+const partyPayerName=r=>String(r?.partyName||'').trim();
 function receivableTotals(list){let a=0,b=0;for(const r of list){if(hasPartyAmount(r)){a+=cents(r.amount);b+=receiptCents(r)}}return {total:a/100,received:b/100,due:(a-b)/100}}
-// Material ledger: optional quantity factors; Debit is cost and Credit is payment.
+const partyAmountCents=r=>hasPartyAmount(r)?cents(r.amount):0;
+function partyRunningTotals(records){
+ const totals=new Map();let total=0;
+ for(const row of chronological(records)){total+=partyAmountCents(row);totals.set(row.id,total)}
+ return totals;
+}
+function partyDraftTotal(d,date,amount){
+ const records=ledgerRecords('receivables').filter(r=>ledgerKey(r)===sheet.key);
+ const index=d.recordId?records.findIndex(r=>r.id===d.recordId):records.length;
+ return cents(amount)+records.reduce((sum,r,i)=>r.id!==d.recordId&&(r.date<date||r.date===date&&i<index)?sum+partyAmountCents(r):sum,0);
+}
+function lastPartyUpiId(key){
+ if(!key)return '';
+ // Account-local, latest saved nonblank ID; don't borrow IDs from other accounts.
+ const row=[...ledgerRecords('receivables')].reverse().find(r=>ledgerKey(r)===key&&r.moneyMethod==='upi'&&String(r.moneyDetails||'').trim());
+ return row?String(row.moneyDetails).trim():'';
+}
+// Material ledger: Quantity × Rate is cost; Give is money paid.
 const MAX_QTY=10000000;
 const validQty=n=>n===undefined||n===null||(typeof n==='number'&&Number.isFinite(n)&&n>=0&&n<=MAX_QTY);
 const qtyValue=v=>v===''||v===null||v===undefined?null:numericValue(v);
 const qtyFormat=n=>n===null||n===undefined?'—':new Intl.NumberFormat('en-IN',{maximumFractionDigits:12,useGrouping:true}).format(n);
 const quantityTotal=r=>r.qty1==null||r.qty2==null?null:r.qty1*r.qty2;
-const materialPendingCents=r=>cents(r.price)-cents(r.paid);
+// A positive balance is excess money given; a negative balance is money still owed.
+const materialPendingCents=r=>cents(r.paid)-cents(r.price);
+const signedMaterialMoney=n=>new Intl.NumberFormat('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:2,signDisplay:'exceptZero'}).format(n||0);
+const materialBalanceClass=balance=>balance>0?'positive':balance<0?'negative':'muted';
+const materialBalanceText=balance=>'<b class="'+materialBalanceClass(balance)+'">'+signedMaterialMoney(balance/100)+'</b>';
+// Ascending civil date, then original insertion order for equal dates.
+const chronological=list=>[...list].sort((a,b)=>a.date.localeCompare(b.date));
+const newestFirst=list=>chronological(list).reverse();
+function materialRunningBalances(list){
+ const balances=new Map();let balance=0;
+ for(const r of chronological(list)){balance+=materialPendingCents(r);balances.set(r.id,balance)}
+ return balances;
+}
+function materialDraftBalance(d,date,delta){
+ // An unsaved row previews only saved transactions preceding its selected date.
+ // Editing a row subtracts the original transaction and keeps its insertion position on ties.
+ const records=ledgerRecords('material').filter(r=>ledgerKey(r)===sheet.key);
+ const index=d.recordId?records.findIndex(r=>r.id===d.recordId):records.length;
+ return delta+records.reduce((sum,r,i)=>r.id!==d.recordId&&(r.date<date||r.date===date&&i<index)?sum+materialPendingCents(r):sum,0);
+}
 const materialPartyName=r=>r.personId?name(r.personId):(r.contact||'');
 function materialTotals(list){
  let debit=0,credit=0;
  for(const r of list){debit+=cents(r.price);credit+=cents(r.paid)}
- return {debit:debit/100,credit:credit/100,pending:(debit-credit)/100};
+ return {debit:debit/100,credit:credit/100,pending:(credit-debit)/100};
 }
-function materialStatus(r){
- const due=materialPendingCents(r);
- if(r.price===0&&r.paid===0)return '<span class="pill">No balance</span>';
- return `<span class="receivable-status ${due>0?'pending':'paid'}">${due>0?'Pending':due<0?'Excess credit':'✓ Fully paid'}</span>`;
+function materialStatus(balance){
+ return `<span class="receivable-status material-balance-status ${balance<0?'pending':'paid'}">${balance<0?'Pending':balance>0?'Excess given':'✓ Fully paid'}</span>`;
 }
 // Stable identities: employees use IDs; old custom contacts use normalized names;
 // new custom contacts get their own IDs, including distinct people with the same name.
@@ -158,7 +244,7 @@ function ledgerKey(r){
  return r.groupId?'c:'+r.groupId:'n:'+normalizedContact(r.contact);
 }
 const recordName=r=>r.personId?name(r.personId):(r.contact||'').trim()||'No name';
-const recordDateOrder=(a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id);
+const recordDateOrder=(a,b)=>b.date.localeCompare(a.date);
 function buildLedgerGroups(records){
  const groups=new Map();
  for(const r of records){
@@ -167,7 +253,7 @@ function buildLedgerGroups(records){
   groups.get(key).records.push(r);
  }
  const list=[...groups.values()];
- for(const g of list){g.records.sort(recordDateOrder);g.latest=g.records[0].date;g.first=g.records.at(-1).date;}
+ for(const g of list){g.records=newestFirst(g.records);g.latest=g.records[0].date;g.first=g.records.at(-1).date;}
  list.sort((a,b)=>b.latest.localeCompare(a.latest)||a.name.localeCompare(b.name));
  const sameNames=new Map();
  for(const g of [...list].sort((a,b)=>a.first.localeCompare(b.first)||a.key.localeCompare(b.key))){
@@ -178,7 +264,7 @@ function buildLedgerGroups(records){
  for(const g of list){
   const same=sameNames.get(normalizedContact(g.name));
   const p=g.personId&&person(g.personId);
-  g.detail=p?(p.job?'Employee · '+p.job:'Employee')+(p.archived?' · Archived':''):g.key.startsWith('u:')?'Unassigned record':'Custom contact';
+  g.detail=p?'Linked employee'+(p.archived?' · Archived':''):g.key.startsWith('u:')?'Unassigned record':'Custom contact';
   if(same.length>1)g.detail+=' · Record set '+(same.indexOf(g)+1);
  }
  return list;
@@ -193,121 +279,121 @@ const ledgerGroup=(kind,key)=>ledgerGroups(kind).find(g=>g.key===key);
 const contactSet=key=>contactSets().find(g=>g.key===key);
 const entryCount=n=>n+' '+(n===1?'entry':'entries');
 function ledgerMatches(kind,r,q){
- const fields=kind==='material'?[recordName(r),r.item,r.notes]:[recordName(r),r.notes,partyMethodLabel(r.moneyMethod),r.moneyDetails,...r.payments.flatMap(p=>[partyMethodLabel(p.method),p.details])];
+ const fields=kind==='material'?[recordName(r),r.item,r.notes]:[recordName(r),partyPayerName(r),r.notes,partyMethodLabel(r.moneyMethod),r.moneyDetails,...r.payments.flatMap(p=>[partyMethodLabel(p.method),p.details])];
  return fields.some(v=>String(v||'').toLowerCase().includes(q));
 }
 function matchingLedgerGroups(kind,q){return ledgerGroups(kind).filter(g=>g.records.some(r=>ledgerMatches(kind,r,q)))}
 function groupButton(action,kind,key,label,cls='mini'){return '<button type="button" class="'+cls+'" data-action="'+action+'" data-kind="'+kind+'" data-key="'+esc(key)+'">'+label+'</button>'}
 function groupNameCell(kind,g){return '<button type="button" class="group-name" data-action="ledger-history" data-kind="'+kind+'" data-key="'+esc(g.key)+'"><b>'+esc(g.name)+'</b><span>'+esc(g.detail)+'</span></button>'}
 function groupActions(kind,g){return '<div class="inline group-actions">'+groupButton('ledger-history',kind,g.key,'View history')+(g.key.startsWith('u:')?'':groupButton('continue-ledger',kind,g.key,'+ Add entry','primary mini'))+'</div>'}
-function groupIdentityFields(kind,r,initialKey){
- const groups=contactSets(),key=initialKey|| (r.id?ledgerKey(r):'');
- const opts=[['','New custom name'],...state.people.filter(p=>active(p)||key==='e:'+p.id||groups.some(g=>g.personId===p.id)).map(p=>{
-  const g=groups.find(x=>x.personId===p.id);return ['e:'+p.id,p.name+' · '+(g?g.detail:p.job||'Employee')];
- }),...groups.filter(g=>!g.personId&&!g.key.startsWith('u:')).map(g=>[g.key,g.name+' · '+g.detail])];
- if(key.startsWith('u:'))opts.push([key,'No name (existing record)']);
- return field('Name',select('personId',opts,key),true)+field('Custom name',input('contact',!key?r.contact||'':'','text','maxlength="100" placeholder="Enter a name"'),true);
-}
-function bindGroupIdentity(form){
- const s=form.elements.personId,c=form.elements.contact;
- const update=()=>{const custom=!s.value;c.closest('label').hidden=!custom;c.disabled=!custom;c.required=custom};
- s.addEventListener('change',update);update();
-}
-function readGroupIdentity(kind,f,old){
- const selection=String(f.get('personId')||''),contact=String(f.get('contact')||'').trim();
- if(selection.startsWith('e:')){
-  const id=selection.slice(2);if(!person(id))throw Error('Select a valid employee.');
-  return {personId:id,contact:'',groupId:undefined};
+function readLockedIdentity(kind,old,key,rawName){
+ if(old)return {personId:old.personId,contact:old.contact||'',groupId:old.groupId};
+ if(key){
+  if(key.startsWith('e:')){const id=key.slice(2);if(!person(id))throw Error('Employee not found.');return {personId:id,contact:'',groupId:undefined}}
+  const group=ledgerGroup(kind,key)||contactSet(key);
+  if(!group||group.key.startsWith('u:'))throw Error('Account not found.');
+  return {personId:'',contact:group.contact,groupId:group.groupId||undefined};
  }
- if(selection){
-  const g=selection.startsWith('u:')?ledgerGroup(kind,selection):contactSet(selection);
-  if(!g||g.personId||g.key.startsWith('u:')&&(!old||ledgerKey(old)!==g.key))throw Error('Choose a valid existing contact.');
-  return {personId:'',contact:old&&ledgerKey(old)===selection?old.contact||'':g.contact,groupId:g.groupId||undefined};
- }
- if(!contact||contact.length>100)throw Error('Enter a custom name.');
- if(contactSets().some(g=>normalizedContact(g.name)===normalizedContact(contact))||state.people.some(p=>normalizedContact(p.name)===normalizedContact(contact))){
-  if(!confirm('A person with this name already exists. Create a separate contact? Choose Cancel and select the existing name to continue their history.'))throw Error('Select the existing person or choose a different name.');
- }
+ const contact=String(rawName||'').trim();
+ if(!contact||contact.length>100)throw Error('Enter an account name.');
+ if(ledgerGroups(kind).some(g=>normalizedContact(g.name)===normalizedContact(contact))&&!confirm('An account with this name already exists. Create a separate account? To continue the existing account, cancel and open its row from the list.'))throw Error('Open the existing account to continue.');
  return {personId:'',contact,groupId:uid()};
 }
-function chooseLedgerEntry(kind){
- const groups=contactSets().filter(g=>!g.key.startsWith('u:'));
- show('Add '+ledgerTitle(kind).toLowerCase()+' entry',`<div class="ledger-choice"><div><h3>Continue an existing person</h3><p class="muted">Add another transaction to their history.</p></div><button type="button" class="primary" data-action="new-ledger" data-kind="${kind}">+ New person</button></div>${groups.length?'<input class="group-picker-search" id="groupPickerSearch" placeholder="Find an existing person" aria-label="Find an existing person"><div class="group-picker-list" id="groupPickerList">'+groupPickerRows(kind,groups)+'</div>':'<p class="muted">No existing transaction histories. Add a new person to get started.</p>'}`,null,'',{context:{type:'picker',kind}});
-}
+function continuableGroups(kind){return ledgerGroups(kind).filter(g=>g.records.length&&!g.key.startsWith('u:'))}
+function chooseLedgerEntry(kind){openLedgerSheet(kind,'',true)}
 function groupPickerRows(kind,groups){
  const counts=new Map(ledgerGroups(kind).map(g=>[g.key,g.records.length]));
  return groups.length?groups.map(g=>'<div class="group-picker-row"><div><b>'+esc(g.name)+'</b><small>'+esc(g.detail)+' · '+entryCount(counts.get(g.key)||0)+' in '+ledgerTitle(kind)+'</small></div>'+groupButton('continue-ledger',kind,g.key,'Continue','mini')+'</div>').join(''):'<p class="muted">No matching people.</p>';
 }
 function materialHistoryRows(list){
- return list.map(r=>`<tr><td class="nowrap">${dateLabel(r.date)}</td><td><b>${esc(r.item)}</b>${r.notes?'<div class="muted history-notes">'+esc(r.notes)+'</div>':''}</td><td class="nowrap number-cell">${qtyFormat(quantityTotal(r))}</td><td class="nowrap number-cell">${money(r.price)}</td><td class="nowrap number-cell">${money(r.paid)}</td><td class="nowrap"><b class="${materialPendingCents(r)>0?'negative':'positive'}">${money(materialPendingCents(r)/100)}</b>${materialStatus(r)}</td><td><div class="inline material-actions"><button class="mini" data-action="edit-material" data-id="${r.id}">Edit</button>${deleteButton('delete-material',r.id)}</div></td></tr>`).join('');
+ const balances=new Map();
+ for(const g of ledgerGroups('material'))for(const [id,balance] of materialRunningBalances(g.records.slice().reverse()))balances.set(id,balance);
+ return list.map(r=>`<tr><td class="nowrap">${dateLabel(r.date)}</td><td><b>${esc(r.item)}</b>${r.notes?'<div class="muted history-notes">'+esc(r.notes)+'</div>':''}</td><td class="nowrap number-cell">${qtyFormat(quantityTotal(r))}</td><td class="nowrap number-cell">${money(r.price)}</td><td class="nowrap number-cell">${money(r.paid)}</td><td class="nowrap">${materialBalanceText(balances.get(r.id)??materialPendingCents(r))}${materialStatus(balances.get(r.id)??materialPendingCents(r))}</td><td><div class="inline material-actions"><button class="mini" data-action="edit-material" data-id="${r.id}">Edit</button>${deleteButton('delete-material',r.id)}</div></td></tr>`).join('');
 }
 function partyHistoryRows(list){
- return list.map(r=>`<tr><td class="nowrap">${dateLabel(r.date)}</td><td>${partyMoneyCell(r)}${r.notes?'<div class="muted history-notes">'+esc(r.notes)+'</div>':''}</td><td class="nowrap">${hasPartyAmount(r)?money(r.amount):'—'}</td><td class="positive nowrap">${hasPartyAmount(r)?money(receiptCents(r)/100):'—'}</td><td class="nowrap"><b class="${!hasPartyAmount(r)?'muted':remainingCents(r)>0?'negative':'positive'}">${hasPartyAmount(r)?money(remainingCents(r)/100):'—'}</b>${partyStatus(r)}</td><td><div class="inline receivable-actions">${remainingCents(r)>0?`<button class="primary mini" data-action="receive-payment" data-id="${r.id}">+ Receive</button><button class="mini settle-button" data-action="settle-receivable" data-id="${r.id}">Fully paid</button>`:''}${hasPartyAmount(r)?`<button class="mini" data-action="receivable-history" data-id="${r.id}">Payments</button>`:''}<button class="mini" data-action="edit-receivable" data-id="${r.id}">Edit</button>${deleteButton('delete-receivable',r.id)}</div></td></tr>`).join('');
+ const totals=new Map();
+ for(const g of ledgerGroups('receivables'))for(const [id,total] of partyRunningTotals(g.records.slice().reverse()))totals.set(id,total);
+ return list.map(r=>`<tr><td class="nowrap">${dateLabel(r.date)}</td><td><b>${esc(partyPayerName(r)||'—')}</b>${r.notes?'<div class="muted history-notes">'+esc(r.notes)+'</div>':''}</td><td>${esc(partyMethodLabel(r.moneyMethod)||'—')}</td><td>${esc(r.moneyMethod==='upi'?r.moneyDetails||'—':'—')}</td><td class="nowrap">${hasPartyAmount(r)?money(r.amount):'—'}</td><td class="nowrap"><b>${money((totals.get(r.id)??partyAmountCents(r))/100)}</b></td><td><div class="inline receivable-actions"><button class="mini" data-action="edit-receivable" data-id="${r.id}">Edit</button>${hasPartyAmount(r)?`<button class="mini" data-action="receivable-history" data-id="${r.id}">Payments</button>`:''}${deleteButton('delete-receivable',r.id)}</div></td></tr>`).join('');
 }
-function showLedgerHistory(kind,key){
- const g=ledgerGroup(kind,key),contact=contactSet(key),p=key.startsWith('e:')?person(key.slice(2)):null;
- if(!g&&!p&&!contact){modal.close();return}
- const list=g?.records||[],title=p?.name||contact?.name||g.name;
- const body=`<div class="history-top"><div><b>${entryCount(list.length)}</b><span class="muted">${esc(g?.detail||contact?.detail||'Employee')}${g?' · '+dateLabel(g.first)+' – '+dateLabel(g.latest):''}</span></div>${key.startsWith('u:')?'':groupButton('continue-ledger',kind,key,'+ Add entry','primary')}</div>${!key.startsWith('u:')?`<div class="history-tabs">${['material','receivables'].map(k=>groupButton('ledger-history',k,key,ledgerTitle(k)+' ('+(ledgerGroup(k,key)?.records.length||0)+')',k===kind?'history-tab active':'history-tab')).join('')}</div>`:''}${list.length?`<input class="history-search" id="historySearch" placeholder="Search this history by date or ${kind==='material'?'material':'payment details'}" aria-label="Search this history"><div class="history-table">${kind==='material'?table(['Date','Material name','Total qty','Debit','Credit','Pending','Action'],materialHistoryRows(list)):table(['Date','Money / work','Amount','Received','Pending','Action'],partyHistoryRows(list))}</div>`:'<div class="empty"><h2>No entries yet</h2><p>Add a transaction to start this history.</p></div>'}`;
- show(esc(title)+' · '+ledgerTitle(kind)+' history',body,null,'',{wide:true,context:{type:'ledger',kind,key}});
-}
+function showLedgerHistory(kind,key){openLedgerSheet(kind,key)}
 function employeeHistory(id){
  if(!person(id))return;
  const key='e:'+id;
- showLedgerHistory(!ledgerGroup('material',key)&&ledgerGroup('receivables',key)?'receivables':'material',key);
+ if(ledgerGroup('material',key))showLedgerHistory('material',key);
+ else if(ledgerGroup('receivables',key))showLedgerHistory('receivables',key);
 }
 
+let showMaterialTotals=false;
+function toggleMaterialTotals(button){
+ showMaterialTotals=!showMaterialTotals;
+ const cards=$('#materialTotals');if(cards)cards.hidden=!showMaterialTotals;
+ button.textContent=showMaterialTotals?'Hide totals':'Show totals';
+ button.setAttribute('aria-expanded',String(showMaterialTotals));
+}
 function material(){
  const t=materialTotals(state.purchases),list=matchingLedgerGroups('material',search.toLowerCase());
  const rows=list.map(g=>{
   const a=materialTotals(g.records);
-  return `<tr><td>${groupNameCell('material',g)}</td><td class="nowrap"><b>${entryCount(g.records.length)}</b></td><td class="nowrap">${dateLabel(g.latest)}</td><td class="nowrap number-cell">${money(a.debit)}</td><td class="nowrap number-cell">${money(a.credit)}</td><td class="nowrap"><b class="${a.pending>0?'negative':'positive'}">${money(a.pending)}</b></td><td>${groupActions('material',g)}</td></tr>`;
+  return `<tr><td class="nowrap">${dateLabel(g.latest)}</td><td>${groupNameCell('material',g)}</td><td class="nowrap"><b>${entryCount(g.records.length)}</b></td><td class="nowrap number-cell">${money(a.debit)}</td><td class="nowrap number-cell">${money(a.credit)}</td><td class="nowrap">${materialBalanceText(cents(a.pending))}</td><td>${groupActions('material',g)}</td></tr>`;
  }).join('');
- return `<div class="pagehead"><div><h1>Material</h1><div class="sub">Material ledger</div></div><button class="primary" data-action="add-material">+ Add material</button></div><div class="body"><div class="cards material-cards">${metric('Total debit',money(t.debit))}${metric('Total credit',money(t.credit))}${metric('Pending balance',money(t.pending),t.pending<0?'Net excess credit':'Debit − Credit')}</div><div class="filters"><input class="search" id="search" placeholder="Search name or material" value="${esc(search)}" aria-label="Search name or material"></div>${list.length?table(['Name','Transactions','Latest entry','Debit','Credit','Pending','Action'],rows):empty(search?'No matching material':'No material records',search?'Try another name or material.':'Add your first material record.','add-material','+ Add material')}</div>`;
+ return `<div class="pagehead"><div><h1>Material</h1><div class="sub">Material ledger</div></div><div class="material-page-actions"><button type="button" class="mini material-totals-toggle" data-action="toggle-material-totals" aria-controls="materialTotals" aria-expanded="${showMaterialTotals}">${showMaterialTotals?'Hide totals':'Show totals'}</button><button class="primary" data-action="add-material">+ Add material</button></div></div><div class="body"><div id="materialTotals" class="cards material-cards" ${showMaterialTotals?'':'hidden'}>${metric('Total balance',money(t.debit))}${metric('Total give',money(t.credit))}${metric('Pending balance',materialBalanceText(cents(t.pending)),t.pending>0?'Excess given':'Give − Total balance')}</div><div class="filters"><input class="search" id="search" placeholder="Search name or material" value="${esc(search)}" aria-label="Search name or material"></div>${list.length?table(['Latest date','Name','Transactions','Total balance','Give','Pending','Action'],rows):empty(search?'No matching material':'No material records',search?'Try another name or material.':'Add your first material record.','add-material','+ Add material')}</div>`;
 }
-function parseMaterialAmounts(values){
- const q1=qtyValue(values.qty1),q2=qtyValue(values.qty2);
- const debit=values.debit===''||values.debit==null?0:numericValue(values.debit);
- const credit=values.credit===''||values.credit==null?0:numericValue(values.credit);
- if(!validQty(q1)||!validQty(q2))throw Error('Enter valid non-negative quantities (or leave them blank).');
- if(!validCash(debit)||!validCash(credit))throw Error('Enter valid non-negative Debit and Credit amounts with up to two decimal places.');
- return {qty1:q1,qty2:q2,price:debit,paid:credit};
+// Legacy quantities were factors, not prices. Preserve their recorded cost and payments.
+const isRateRecord=r=>!!r&&Object.hasOwn(r,'rate');
+function materialQuantity(r){return isRateRecord(r)?r.qty1??null:quantityTotal(r)??r.qty1??r.qty2??null}
+function materialCalculatedTotal(quantity,rate){
+ if(!validQty(quantity)||rate!==null&&!validCash(rate))return null;
+ if(quantity===null||rate===null)return 0;
+ const total=amt(quantity*rate);
+ return validCash(total)?total:null;
 }
-function updateMaterialPreview(form){
- const fields=form.elements,quantity=form.querySelector('[data-quantity-total]'),price=form.querySelector('[data-material-pending]');
- const q1=qtyValue(fields.qty1.value),q2=qtyValue(fields.qty2.value);
- const quantitiesValid=validQty(q1)&&validQty(q2)&&fields.qty1.validity.valid&&fields.qty2.validity.valid;
- // The total field stays blank until both optional factors are supplied.
- quantity.value=quantitiesValid&&q1!==null&&q2!==null?qtyFormat(q1*q2):'';
- const debit=fields.debit.value===''?0:numericValue(fields.debit.value),credit=fields.credit.value===''?0:numericValue(fields.credit.value);
- const cashValid=validCash(debit)&&validCash(credit)&&fields.debit.validity.valid&&fields.credit.validity.valid;
- const pending=cashValid?cents(debit)-cents(credit):null,emptyAmounts=fields.debit.value===''&&fields.credit.value==='';
- price.value=cashValid&&!emptyAmounts?money(pending/100):'';
- const status=form.querySelector('[data-material-balance-status]');
- status.textContent=emptyAmounts?'':pending===null?'Check Debit and Credit':pending<0?'Excess credit':pending===0?'Fully paid':'Pending';
- status.className='material-balance-status '+(pending===null||emptyAmounts?'muted':pending>0?'negative':'positive');
+function materialEffectiveTotal(raw,quantity,rate,old){
+ // A typed total always wins. An empty total uses the multiplication, or
+ // zero when either factor is absent. An old caller without a total field
+ // can still preserve a pre-rate legacy cost.
+ const calculated=materialCalculatedTotal(quantity,rate);
+ if(raw===undefined&&old&&!isRateRecord(old)&&rate===null&&quantity===materialQuantity(old))return old.price;
+ if(raw==null||String(ungroup(raw)).trim()==='')return calculated;
+ const amount=numericValue(raw);
+ return validCash(amount)?amount:null;
 }
-function editMaterial(id,initialKey="",back=null){
- const old=state.purchases.find(r=>r.id===id);
- const r=old||{item:'',date:today(),qty1:null,qty2:null,price:'',paid:'',personId:'',contact:'',notes:''};
- let savedKey='';
- const quantityInput=(key,value)=>input(key,value??'','number',`min="0" max="${MAX_QTY}" step="any" placeholder="Optional"`);
- const cashInput=(key,value)=>input(key,value,'number',`min="0" max="${MAX_CENTS/100}" step="0.01" placeholder="0.00"`);
- show(old?'Edit material':'Add material',`<div class="formgrid">${groupIdentityFields('material',r,initialKey)}${field('Material name',input('item',r.item,'text','required maxlength="150" autofocus placeholder="e.g. Cement"'))}${field('Date',input('date',r.date,'date','required'))}<div class="material-form-section wide"><div class="material-form-title"><b>Quantity</b><small>Optional</small></div><div class="material-form-fields material-quantity-fields">${field('Quantity 1',quantityInput('qty1',r.qty1))}<span class="quantity-times" aria-hidden="true">×</span>${field('Quantity 2',quantityInput('qty2',r.qty2))}${field('Total quantity','<input type="text" readonly data-quantity-total aria-label="Total quantity" placeholder="—">')}</div></div><div class="material-form-section wide"><div class="material-form-title"><b>Price (₹)</b><small>Debit − Credit</small></div><div class="material-form-fields">${field('Debit',cashInput('debit',r.price))}${field('Credit',cashInput('credit',r.paid))}${field('Pending','<input type="text" readonly data-material-pending aria-label="Pending balance" placeholder="—">')}</div><div data-material-balance-status class="muted material-balance-status" role="status" aria-live="polite"></div></div>${old?.notes?field('Existing notes',area('notes',r.notes),true):''}</div>`,f=>{
-  const item=String(f.get('item')||'').trim(),date=f.get('date');
-  if(!item||!civilValid(date))throw Error('Enter a material name and valid date.');
-  const values=parseMaterialAmounts({qty1:f.get('qty1'),qty2:f.get('qty2'),debit:f.get('debit'),credit:f.get('credit')});
-  const next={id:old?old.id:uid(),...readGroupIdentity('material',f,old),notes:old?.notes||'',item,date,...values};
-  if(f.get('notes')!==null)next.notes=String(f.get('notes'));
-  if(old)Object.assign(old,next);else state.purchases.push(next);savedKey=ledgerKey(next);
- },old?`<button type="button" class="danger" data-action="delete-material" data-id="${old.id}">Delete record</button>`:'',{back,afterSave:()=>showLedgerHistory('material',savedKey),context:{type:'record',kind:'material',key:old?ledgerKey(old):initialKey}});
- const form=$('#editForm');bindGroupIdentity(form);
- const update=()=>updateMaterialPreview(form);form.addEventListener('input',update);update();
+function materialEntryAmounts(values,old){
+ const quantity=qtyValue(values.qty1),rate=qtyValue(values.rate),give=values.give===''||values.give==null?0:numericValue(values.give);
+ const legacyUnchanged=!!old&&!isRateRecord(old)&&rate===null&&quantity===materialQuantity(old);
+ if((!validQty(quantity)&&!legacyUnchanged)||rate!==null&&!validCash(rate)||!validCash(give))throw Error('Enter a valid quantity, rate and Give amount.');
+ const total=materialEffectiveTotal(values.totalBalance,quantity,rate,old);
+ if(total===null||!validCash(total))throw Error('Enter a valid Total balance.');
+ const calculated=materialCalculatedTotal(quantity,rate);
+ const manual=total!==calculated||values.manualTotal===true&&String(ungroup(values.totalBalance??'')).trim()!=='';
+ if(legacyUnchanged)return {qty1:old.qty1,qty2:old.qty2,price:total,paid:give,manualTotal:manual};
+ const next={qty1:quantity,qty2:null,rate,price:total,paid:give,manualTotal:manual};
+ if(old&&!isRateRecord(old))next.legacyMaterial={qty1:old.qty1??null,qty2:old.qty2??null,price:old.price,paid:old.paid};
+ return next;
+}
+function syncMaterialDraftTotal(row,d,changedField){
+ const field=n=>row.querySelector('[name="'+n+'"]'),qty=field('qty1'),rate=field('rate'),total=field('totalBalance');
+ const quantity=qtyValue(qty.value),rateValue=qtyValue(rate.value);
+ const signature=String(ungroup(qty.value))+'|'+String(ungroup(rate.value));
+ const factorsChanged=d.factorSignature!==undefined&&d.factorSignature!==signature;
+ d.factorSignature=signature;
+ // Manually editing Total balance overrides the automatic product. Changing a
+ // factor recalculates when both factors are filled; incomplete factors do not
+ // erase a manual amount. Clearing an automatic factor clears its auto amount.
+ if(changedField==='totalBalance')d.values.manualTotal=true;
+ else if(factorsChanged||changedField==='qty1'||changedField==='rate'){
+  const product=materialCalculatedTotal(quantity,rateValue);
+  if(quantity!==null&&rateValue!==null&&product!==null){
+   setNumberField(total,product);d.values.manualTotal=false;
+  }else if(!d.values.manualTotal){setNumberField(total,'');}
+ }
+ const old=ledgerRecords('material').find(r=>r.id===d.recordId);
+ return materialEffectiveTotal(total.value,quantity,rateValue,old);
 }
 function deleteMaterial(id){
  const r=state.purchases.find(x=>x.id===id);if(!r)return;
- if(!confirm(`Delete “${r.item}” dated ${dateLabel(r.date)}? Debit ${money(r.price)}, Credit ${money(r.paid)} and its balance will be removed. This cannot be undone without a backup.`))return;
- commitDeletion(()=>{state.purchases=state.purchases.filter(x=>x.id!==id)},()=>showLedgerHistory('material',ledgerKey(r)));
+ if(!confirm(`Delete “${r.item||'Material entry'}” dated ${dateLabel(r.date)}? Total balance ${money(r.price)}, Give ${money(r.paid)} and its balance will be removed. This cannot be undone without a backup.`))return;
+ if(!allowLeaveSheet())return;
+ commitDeletion(()=>{state.purchases=state.purchases.filter(x=>x.id!==id)},()=>{if(sheet&&modalContext?.type==='sheet')sheet.drafts=[];showLedgerHistory('material',ledgerKey(r))});
 }
 const partyMethods=[['cash','Cash'],['cheque','Cheque'],['upi','UPI']];
 const partyMethodLabel=value=>partyMethods.find(([k])=>k===value)?.[1]||'';
@@ -334,9 +420,9 @@ function validateReceivables(list,peopleIds){
  if(!Array.isArray(list))throw Error('Invalid receivables data');
  const ids=new Set();const okId=x=>typeof x==='string'&&/^[\w-]+$/.test(x);
  for(const r of list){
-  if(!r||r.groupId!==undefined&&(!okId(r.groupId)||r.personId)||!okId(r.id)||ids.has(r.id)||typeof r.personId!=='string'||(r.personId&&!peopleIds.has(r.personId))||typeof r.contact!=='string'||(!r.personId&&!r.contact.trim())||typeof r.notes!=='string'||!civilValid(r.date)||!Array.isArray(r.payments)||!validPartyMoney(r.moneyMethod,r.moneyDetails)||!(hasPartyAmount(r)&&validCash(r.amount)||r.amount===null&&r.moneyMethod==='upi'&&typeof r.moneyDetails==='string'&&r.moneyDetails.trim()&&r.payments.length===0))throw Error('Invalid party record');
+  if(!r||r.groupId!==undefined&&(!okId(r.groupId)||r.personId)||!okId(r.id)||ids.has(r.id)||typeof r.personId!=='string'||(r.personId&&!peopleIds.has(r.personId))||typeof r.contact!=='string'||(!r.personId&&!r.contact.trim())||r.partyName!==undefined&&(typeof r.partyName!=='string'||r.partyName.length>100)||typeof r.notes!=='string'||!civilValid(r.date)||!Array.isArray(r.payments)||!validPartyMoney(r.moneyMethod,r.moneyDetails)||!(hasPartyAmount(r)&&validCash(r.amount)||r.amount===null&&r.moneyMethod==='upi'&&typeof r.moneyDetails==='string'&&r.moneyDetails.trim()&&r.payments.length===0))throw Error('Invalid party record');
   ids.add(r.id);const paymentIds=new Set();
-  for(const q of r.payments){if(!q||!okId(q.id)||paymentIds.has(q.id)||!civilValid(q.date)||q.date<r.date||!validCash(q.amount)||q.amount<=0||!validPartyMoney(q.method,q.details))throw Error('Invalid receipt');paymentIds.add(q.id)}
+  for(const q of r.payments){if(!q||!okId(q.id)||paymentIds.has(q.id)||!civilValid(q.date)||!validCash(q.amount)||q.amount<=0||!validPartyMoney(q.method,q.details))throw Error('Invalid receipt');paymentIds.add(q.id)}
   if(hasPartyAmount(r)&&remainingCents(r)<0)throw Error('Received amount exceeds money owed');
  }
  return list;
@@ -349,54 +435,26 @@ function receivables(){
  const list=matchingLedgerGroups('receivables',search.toLowerCase());
  const rows=list.map(g=>{
   const t=receivableTotals(g.records),n=g.records.filter(hasPartyAmount).length,refs=g.records.length-n;
-  return `<tr><td>${groupNameCell('receivables',g)}</td><td class="nowrap"><b>${entryCount(g.records.length)}</b>${refs?'<div class="muted group-ref">'+refs+' UPI '+(refs===1?'reference':'references')+'</div>':''}</td><td class="nowrap">${dateLabel(g.latest)}</td><td class="nowrap">${n?money(t.total):'—'}</td><td class="positive nowrap">${n?money(t.received):'—'}</td><td class="nowrap"><b class="${t.due>0?'negative':'positive'}">${n?money(t.due):'—'}</b>${n?(t.due>0?'<span class="receivable-status pending">Pending</span>':'<span class="receivable-status paid">✓ Fully paid</span>'):''}</td><td>${groupActions('receivables',g)}</td></tr>`;
+  return `<tr><td class="nowrap">${dateLabel(g.latest)}</td><td>${groupNameCell('receivables',g)}</td><td class="nowrap"><b>${entryCount(g.records.length)}</b>${refs?'<div class="muted group-ref">'+refs+' UPI '+(refs===1?'reference':'references')+'</div>':''}</td><td class="nowrap number-cell"><b>${n?money(t.total):'—'}</b></td><td>${groupActions('receivables',g)}</td></tr>`;
  }).join('');
- return `<div class="pagehead"><div><h1>Party</h1><div class="sub">Party balances and payments</div></div><button class="primary" data-action="add-receivable">+ Add party</button></div><div class="body"><div class="filters"><input class="search" id="search" placeholder="Search name or payment details" value="${esc(search)}" aria-label="Search parties"></div>${list.length?table(['Name','Transactions','Latest entry','Amount','Received','Pending','Action'],rows):empty(search?'No matching records':'No party records yet',search?'Try a different name.':'Add a party or employee who owes money to the company.',search?'':'add-receivable','+ Add party')}</div>`;
+ return `<div class="pagehead"><div><h1>Party</h1><div class="sub">Party transactions</div></div><button class="primary" data-action="add-receivable">+ Add party</button></div><div class="body"><div class="filters"><input class="search" id="search" placeholder="Search account, party name or payment details" value="${esc(search)}" aria-label="Search parties"></div>${list.length?table(['Latest date','Account name','Transactions','Total amount','Action'],rows):empty(search?'No matching records':'No party records yet',search?'Try a different name.':'Add an account to record its party transactions.',search?'':'add-receivable','+ Add party')}</div>`;
 }
-function partyRecordMoneyFields(r,old){
- const legacyUnspecified=!!old&&!r.moneyMethod&&hasPartyAmount(r);
- return `<div class="party-money wide"><div class="party-money-title"><b>Money</b></div><div class="formgrid">${field('Payment method',select('moneyMethod',[['',legacyUnspecified?'Method not recorded':'Select payment method'],...partyMethods],r.moneyMethod||''))}<label data-party-amount><span data-party-amount-label>Amount (₹)</span>${input('amount',r.amount??'','number',`min="0.01" max="${MAX_CENTS/100}" step="0.01"`)}</label><label data-party-upi>UPI ID${input('moneyDetails',r.moneyMethod==='upi'?(r.moneyDetails||''):'','text','placeholder="Enter UPI ID or reference"')}</label>${old&&hasPartyAmount(r)?`<p class="muted wide" data-party-retained hidden>Existing amount of ${money(r.amount)} will be retained.</p>`:''}</div></div>`;
-}
-function bindPartyRecordMoney(form,old){
- const method=form.elements.moneyMethod,amountInput=form.elements.amount,upiInput=form.elements.moneyDetails;
- const amountLabel=form.querySelector('[data-party-amount]'),upiLabel=form.querySelector('[data-party-upi]'),labelText=form.querySelector('[data-party-amount-label]'),retained=form.querySelector('[data-party-retained]');
- const legacyUnspecified=!!old&&!old.moneyMethod&&hasPartyAmount(old);
- const update=()=>{
-  const isUpi=method.value==='upi',isAmount=method.value==='cash'||method.value==='cheque'||(!method.value&&legacyUnspecified);
-  method.required=!legacyUnspecified;amountLabel.hidden=!isAmount;amountInput.disabled=!isAmount;amountInput.required=isAmount;
-  labelText.textContent=method.value==='cheque'?'Cheque amount (₹)':'Amount (₹)';
-  upiLabel.hidden=!isUpi;upiInput.disabled=!isUpi;upiInput.required=isUpi;
-  if(retained)retained.hidden=!isUpi;
- };
- method.addEventListener('change',update);update();
-}
+
+const isLegacyUpiReference=r=>!!r&&r.moneyMethod==='upi'&&r.amount===null&&r.payments.length===0;
+
 function readPartyRecordMoney(f,old){
  const method=String(f.get('moneyMethod')||'');
  const legacyUnspecified=!!old&&!old.moneyMethod&&hasPartyAmount(old);
  if(!partyMethodLabel(method)&&!(method===''&&legacyUnspecified))throw Error('Choose Cash, Cheque or UPI.');
- if(method==='upi'){
-  const details=String(f.get('moneyDetails')||'').trim();
-  if(!details)throw Error('Enter a UPI ID or reference.');
-  // UPI IDs do not provide a numeric amount. Preserve previously recorded balances.
-  return {moneyMethod:method,moneyDetails:details,amount:old&&hasPartyAmount(old)?old.amount:null};
- }
- const raw=f.get('amount'),amountValue=raw===''||raw==null?NaN:numericValue(raw);
+ const details=method==='upi'?String(f.get('moneyDetails')||'').trim():old?.moneyMethod===method?old.moneyDetails||'':'';
+ const raw=f.get('amount'),blank=raw==null||String(ungroup(raw)).trim()==='';
+ // An older reference-only entry can remain a reference; never invent a balance.
+ if(method==='upi'&&isLegacyUpiReference(old)&&blank&&details)return {moneyMethod:method,moneyDetails:details,amount:null};
+ const amountValue=blank?NaN:numericValue(raw);
  if(!validCash(amountValue)||amountValue<=0)throw Error('Enter a positive amount.');
- return {moneyMethod:method,moneyDetails:old?.moneyMethod===method?old.moneyDetails||'':'',amount:amountValue};
+ return {moneyMethod:method,moneyDetails:details,amount:amountValue};
 }
-function editReceivable(id,initialKey="",back=null){
- const old=state.receivables.find(r=>r.id===id),r=old||{personId:'',contact:'',date:today(),amount:null,notes:'',payments:[]};
- let savedKey='';
- show(old?'Edit party':'Add party',`<div class="formgrid">${groupIdentityFields('receivables',r,initialKey)}${field('Date (IST)',input('date',r.date,'date',`required max="${today()}"`),true)}${partyRecordMoneyFields(r,old)}${field('Total work (optional)',area('notes',r.notes),true)}</div>`,f=>{
-  const date=f.get('date');
-  if(!civilValid(date)||date>today())throw Error('Enter a valid date.');
-  const values=readPartyRecordMoney(f,old),payments=old?[...old.payments]:[];
-  const next={id:old?old.id:uid(),...readGroupIdentity('receivables',f,old),date,notes:String(f.get('notes')||''),...values,payments};
-  validateReceivables([next],new Set(state.people.map(p=>p.id)));
-  if(old)Object.assign(old,next);else state.receivables.push(next);savedKey=ledgerKey(next);
- },old?`<button type="button" class="danger" data-action="delete-receivable" data-id="${old.id}">Delete record</button>`:'',{back,afterSave:()=>showLedgerHistory('receivables',savedKey),context:{type:'record',kind:'receivables',key:old?ledgerKey(old):initialKey}});
- const form=$('#editForm');bindGroupIdentity(form);bindPartyRecordMoney(form,old);
-}
+
 function updatePendingPreview(form,raw,received){
  const box=form.querySelector('[data-receivable-preview]');if(!box)return;
  const total=numericValue(raw),paid=numericValue(received),valid=raw!==''&&received!==''&&validCash(total)&&total>0&&validCash(paid)&&cents(paid)<=cents(total),due=valid?cents(total)-cents(paid):null;
@@ -404,16 +462,8 @@ function updatePendingPreview(form,raw,received){
  const b=box.querySelector('button');if(b)b.disabled=!validCash(total)||total<=0||due===0;
 }
 function settleReceivable(id){const r=state.receivables.find(x=>x.id===id);if(!r||!hasPartyAmount(r)||remainingCents(r)<=0)return;editReceipt(id,undefined,true)}
-function editReceipt(id,paymentId,fullyPaid=false){
- const r=state.receivables.find(x=>x.id===id);if(!r||!hasPartyAmount(r))return;const old=r.payments.find(x=>x.id===paymentId),limit=remainingCents(r)+(old?cents(old.amount):0);if(limit<=0)return;
- show(old?'Edit received payment':'Record received payment',`<div class="receipt-summary"><b>${esc(debtorName(r))}</b><span>Available balance: ${money(limit/100)}</span></div><div class="formgrid">${field('Amount received (₹)',input('amount',old?.amount??(fullyPaid?limit/100:''),'number',`required min="0.01" max="${limit/100}" step="0.01"`))}${field('Date received (IST)',input('date',old?.date??today(),'date',`required min="${r.date}" max="${today()}"`))}${partyMoneyFields(old?.method??(old?'':r.moneyMethod||''),old?.details??'')}</div><div class="pending-preview" data-receivable-preview aria-live="polite"><div><small>Pending</small><strong>—</strong></div><button type="button" class="mini settle-button" data-action="fill-receipt-balance" data-value="${limit/100}">Fully paid</button></div>`,f=>{
-  const v=numericValue(f.get('amount')),d=f.get('date');if(!validCash(v)||v<=0||cents(v)>limit||!civilValid(d)||d<r.date||d>today())throw Error('Enter a valid payment within the remaining balance and date range');
-  const info=readPartyMoney(f,!old||!!old.method);
-  if(old)Object.assign(old,{amount:v,date:d,...info});else r.payments.push({id:uid(),amount:v,date:d,...info});
- },'',{back:()=>showReceipts(id),afterSave:()=>showReceipts(id)});
- const form=$('#editForm'),update=()=>updatePendingPreview(form,String(limit/100),form.elements.amount.value||'0');bindPartyMoney(form,()=>!old||!!old.method);form.addEventListener('input',update);update();
-}
-function showReceipts(id){const r=state.receivables.find(x=>x.id===id);if(!r||!hasPartyAmount(r))return;show(`Payment history · ${esc(debtorName(r))}`,`<div class="receipt-summary"><b>Received ${money(receiptCents(r)/100)}</b><span>Remaining ${money(remainingCents(r)/100)}</span></div>${r.payments.length?[...r.payments].sort((a,b)=>b.date.localeCompare(a.date)).map(p=>`<div class="lineitem"><div><b>${money(p.amount)}</b><div class="muted">${dateLabel(p.date)} · ${esc(partyMethodLabel(p.method)||'Method not recorded')}</div>${p.details?`<div class="party-money-details muted">${esc(p.details)}</div>`: ''}</div><div class="inline"><button class="mini" data-action="edit-receipt" data-id="${id}" data-doc="${p.id}">Edit</button><button class="mini danger" data-action="delete-receipt" data-id="${id}" data-doc="${p.id}">Delete</button></div></div>`).join(''):'<p class="muted">No payments recorded yet.</p>'}${remainingCents(r)>0?`<button class="primary" style="margin-top:16px" data-action="receive-payment" data-id="${id}">+ Receive payment</button>`:''}`,null,'',{back:()=>showLedgerHistory('receivables',ledgerKey(r)),context:{type:'receipts',id}})}
+function editReceipt(id,paymentId,fullyPaid=false){openReceiptSheet(id,true,paymentId||'',fullyPaid)}
+function showReceipts(id){openReceiptSheet(id)}
 // Each destructive operation confirms first; the stored workspace is updated as one transaction.
 let deletionBusy=false;
 async function commitDeletion(mutate,after=()=>{if(modal.open)modal.close()}){
@@ -424,13 +474,13 @@ async function commitDeletion(mutate,after=()=>{if(modal.open)modal.close()}){
  finally{deletionBusy=false;document.body.inert=false;$('#modalContent').inert=false}
  after();render();toast('Deleted successfully');
 }
-function removeReceipt(id,paymentId){const r=state.receivables.find(x=>x.id===id),payment=r?.payments.find(x=>x.id===paymentId);if(!payment)return;if(!confirm(`Delete the ${money(payment.amount)} receipt from ${dateLabel(payment.date)}? The outstanding balance will increase by this amount.`))return;commitDeletion(()=>{r.payments=r.payments.filter(x=>x.id!==paymentId)},()=>showReceipts(id))}
-function removeReceivable(id){const r=state.receivables.find(x=>x.id===id);if(!r)return;if(!confirm(`Delete ${debtorName(r)}’s ${hasPartyAmount(r)?money(r.amount):'UPI reference'} party record and all ${r.payments.length} recorded payments? This removes the record from your totals. This cannot be undone without a backup.`))return;commitDeletion(()=>{state.receivables=state.receivables.filter(x=>x.id!==id)},()=>showLedgerHistory('receivables',ledgerKey(r)))}
+function removeReceipt(id,paymentId){const r=state.receivables.find(x=>x.id===id),payment=r?.payments.find(x=>x.id===paymentId);if(!payment)return;if(!confirm(`Delete the ${money(payment.amount)} receipt from ${dateLabel(payment.date)}? The outstanding balance will increase by this amount.`))return;if(!allowLeaveSheet())return;commitDeletion(()=>{r.payments=r.payments.filter(x=>x.id!==paymentId)},()=>{if(sheet&&modalContext?.type==='sheet')sheet.drafts=[];showReceipts(id)})}
+function removeReceivable(id){const r=state.receivables.find(x=>x.id===id);if(!r)return;if(!confirm(`Delete ${debtorName(r)}’s ${hasPartyAmount(r)?money(r.amount):'UPI reference'} party record and all ${r.payments.length} recorded payments? This removes the record from your totals. This cannot be undone without a backup.`))return;if(!allowLeaveSheet())return;commitDeletion(()=>{state.receivables=state.receivables.filter(x=>x.id!==id)},()=>{if(sheet&&modalContext?.type==='sheet')sheet.drafts=[];showLedgerHistory('receivables',ledgerKey(r))})}
 function employeeDeleteMenu(id){
  const p=person(id);if(!p)return;
- const optional=[['notes','Notes'],['details','Extra details'],['job','Job title'],['photo','Profile photo']].filter(([key])=>p[key]);
- const nPurchases=state.purchases.filter(r=>r.personId===id).length,nReceivables=state.receivables.filter(r=>r.personId===id).length,nSalary=Object.keys(state.payroll).filter(k=>k.startsWith(id+'|')).length,nAttendance=Object.values(state.attendance).filter(a=>Object.hasOwn(a,id)).length;
- show(`Delete · ${esc(p.name)}`,`${optional.length||p.docs.length?`<div class="muted">Remove individual details</div>${optional.map(([key,label])=>`<div class="lineitem"><span>${label}</span><button type="button" class="mini danger" data-action="delete-person-detail" data-id="${id}" data-value="${key}">Delete</button></div>`).join('')}${p.docs.length?`<div class="lineitem"><span>Documents (${p.docs.length})</span><button class="mini" data-action="documents" data-id="${id}">Manage</button></div>`:''}`:''}<div class="delete-warning"><b>Delete entire employee</b><p>This permanently removes the person, their notes, photos and documents, and the linked records below:</p><ul><li>${nSalary} saved monthly salary records</li>${nAttendance?`<li>${nAttendance} historical attendance entries</li>`:''}${nPurchases?`<li>${nPurchases} linked material records</li>`:''}<li>${nReceivables} party records and their payment history</li></ul><p>Save a backup first. If you only want to stop tracking this employee, archive them instead to keep their history.</p><div class="inline"><button type="button" class="secondary" data-action="close">Cancel</button>${!p.archived?`<button type="button" data-action="archive" data-id="${id}">Archive instead</button>`:''}<button type="button" class="danger" data-action="delete-person" data-id="${id}">Delete employee permanently</button></div></div>`);
+ const optional=[['notes','Notes'],['details','Extra details'],['job','Job title']].filter(([key])=>p[key]);
+ const nPurchases=state.purchases.filter(r=>r.personId===id).length,nReceivables=state.receivables.filter(r=>r.personId===id).length,nSalary=salaryRows(id).length,nAttendance=Object.values(state.attendance).filter(a=>Object.hasOwn(a,id)).length;
+ show(`Delete · ${esc(p.name)}`,`${optional.length||p.docs.length?`<div class="muted">Remove individual details</div>${optional.map(([key,label])=>`<div class="lineitem"><span>${label}</span><button type="button" class="mini danger" data-action="delete-person-detail" data-id="${id}" data-value="${key}">Delete</button></div>`).join('')}${p.docs.length?`<div class="lineitem"><span>Documents (${p.docs.length})</span><button class="mini" data-action="documents" data-id="${id}">Manage</button></div>`:''}`:''}<div class="delete-warning"><b>Delete entire employee</b><p>This permanently removes the person, their notes, photos and documents, and the linked records below:</p><ul><li>${nSalary} saved salary and payment records</li>${nAttendance?`<li>${nAttendance} historical attendance entries</li>`:''}${nPurchases?`<li>${nPurchases} linked material records</li>`:''}<li>${nReceivables} party records and their payment history</li></ul><p>Save a backup first. If you only want to stop tracking this employee, archive them instead to keep their history.</p><div class="inline"><button type="button" class="secondary" data-action="close">Cancel</button>${!p.archived?`<button type="button" data-action="archive" data-id="${id}">Archive instead</button>`:''}<button type="button" class="danger" data-action="delete-person" data-id="${id}">Delete employee permanently</button></div></div>`);
 }
 function deleteEmployee(id){
  const p=person(id);if(!p||!confirm(`Permanently delete ${p.name} AND all the linked records listed? This cannot be undone without a backup.`))return;
@@ -440,6 +490,7 @@ function deleteEmployee(id){
   state.receivables=state.receivables.filter(x=>x.personId!==id);
   for(const [d,a] of Object.entries(state.attendance)){delete a[id];if(!Object.keys(a).length)delete state.attendance[d]}
   for(const key of Object.keys(state.payroll)){if(key.startsWith(id+'|'))delete state.payroll[key]}
+  if(state.salaryEntries)delete state.salaryEntries[id];
   expanded.delete(id);if(selectedPerson===id)selectedPerson=null;
  });
 }
@@ -448,19 +499,12 @@ function deletePersonDetail(id,key){
  if(!p||!Object.hasOwn(labels,key)||!p[key]||!confirm(`Delete ${p.name}’s ${labels[key]}?`))return;
  commitDeletion(()=>{if(key==='photo')delete p.photo;else p[key]=''},()=>employeeDeleteMenu(id));
 }
-function resetSalaryDetails(id,m){
- const p=person(id),key=payrollKey(id,m);
- if(!p||!Object.hasOwn(state.payroll,key)||!confirm(`Delete ${p.name}’s saved salary details for ${m}? Recorded extras and paid amounts will be cleared. The normal monthly salary will be restored from their profile. Unsaved edits in this form will be discarded.`))return;
- commitDeletion(()=>{delete state.payroll[key]});
-}
-
-
 const views={dashboard,employees,material,receivables};
-function render(){ $('#settings').innerHTML=avatar(state.profilePhoto); $('#nav').innerHTML=Object.entries(pages).map(([k,v])=>`<button data-nav="${k}" class="${route===k?'active':''}" ${route===k?'aria-current="page"':''}>${v}</button>`).join('');app.innerHTML=views[route](); }
+function render(){ $('#settings').innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/><circle cx="8" cy="7" r="2" fill="white"/><circle cx="15" cy="12" r="2" fill="white"/><circle cx="10" cy="17" r="2" fill="white"/></svg>'; $('#nav').innerHTML=Object.entries(pages).map(([k,v])=>`<button data-nav="${k}" class="${route===k?'active':''}" ${route===k?'aria-current="page"':''}>${v}</button>`).join('');app.innerHTML=views[route](); }
 function navigate(r){if(!views[r])return;if(route!==r)selectedPerson=null;route=r;search='';location.hash=r;render()}
 let modalContext=null,modalBack=null;
 function show(title,body,submit,extra='',options={}){
- modalContext=options.context||null;modalBack=options.back||null;modal.classList.toggle('wide-history',!!options.wide);
+ modalContext=options.context||null;modalBack=options.back||null;modal.classList.toggle('wide-history',!!options.wide);modal.classList.toggle('sheet-dialog',options.context?.type==='sheet'||options.sheetForm===true);
  $('#modalContent').innerHTML=`<div class="modalhead"><div class="modal-heading">${modalBack?'<button type="button" class="mini modal-back" data-action="back-modal">← Back</button>':''}<h2>${title}</h2></div><button data-action="close" aria-label="Close">×</button></div>${submit?`<form id="editForm"><div class="modalbody">${body}</div><div class="modalfoot">${extra}<button type="button" data-action="${modalBack?'back-modal':'close'}" class="secondary">Cancel</button><button class="primary" type="button" data-action="save-form">Save changes</button></div></form>`:`<div class="modalbody">${body}</div>`}`;
  if(!modal.open)modal.showModal();
  if(submit){
@@ -471,6 +515,7 @@ function show(title,body,submit,extra='',options={}){
    try{
     const data=new FormData(form);
     for(const el of form.querySelectorAll('[data-number][name]'))if(!el.disabled)data.set(el.name,String(ungroup(el.value)));
+    for(const el of form.querySelectorAll('[data-date][name]'))if(!el.disabled)data.set(el.name,parseDateInput(el.value));
     await submit(data);modal.close();render();await persist();if(options.afterSave)options.afterSave();toast('Changes saved');
    }catch(err){toast(err.message||'Could not save')}
    finally{form.dataset.saving='';saveButton.disabled=false}
@@ -481,24 +526,29 @@ function saveFormByClick(button,event){
  if(event.detail<=0)return;
  const form=button.closest('form');if(!form||form.dataset.saving==='1')return;
  for(const el of form.querySelectorAll('[data-number]'))validateNumberField(el);
+ for(const el of form.querySelectorAll('[data-date]'))validateDateField(el,true);
  form.dataset.pointerSave='1';try{form.requestSubmit()}finally{form.dataset.pointerSave=''}
 }
 function nextFieldOnEnter(e){
  if(e.key!=='Enter'||e.isComposing)return;
- const t=e.target,form=t.closest?.('#editForm'),editor=t.closest?.('.salary-editor'),scope=form||editor;
+ if(e.target.matches?.('[data-action="open-date-picker"]')){e.preventDefault();openDatePicker(e.target);return}
+ if(e.target.id==='sheetAccountName'){e.preventDefault();modal.querySelector('.sheet-draft input[name="date"]')?.focus();return}
+ const t=e.target,form=t.closest?.('#editForm'),editor=t.closest?.('.salary-editor'),draft=t.closest?.('.sheet-draft'),scope=form||editor||(draft?modal.querySelector('.entry-sheet'):null);
  if(!scope)return;
  if(e.shiftKey&&t.matches('textarea'))return; // Shift+Enter adds an intentional newline.
  e.preventDefault();e.stopPropagation();
  if(!t.matches('input,select,textarea'))return;
- const fields=[...scope.querySelectorAll('input,select,textarea')].filter(el=>!el.disabled&&!el.readOnly&&el.type!=='hidden'&&el.getClientRects().length>0);
+ const fields=[...scope.querySelectorAll('input,select,textarea')].filter(el=>!el.disabled&&!el.readOnly&&el.type!=='hidden'&&!el.matches('[data-date-native]')&&el.getClientRects().length>0);
  const index=fields.indexOf(t);if(index>=0&&index+1<fields.length)fields[index+1].focus();
 }
 document.addEventListener('keydown',nextFieldOnEnter,true);
+document.addEventListener('input',onDateEditorEvent,true);
+document.addEventListener('change',onDateEditorEvent,true);
 document.addEventListener('input',e=>{if(e.target.matches?.('[data-number]'))formatNumberField(e.target)},true);
 document.addEventListener('change',e=>{if(e.target.matches?.('[data-number]'))formatNumberField(e.target)},true);
 
 const field=(label,html,wide=false)=>`<label class="${wide?'wide':''}">${label}${html}</label>`;
-const input=(n,v,type='text',extra='')=>type==='number'?`<input name="${n}" type="text" inputmode="decimal" data-number value="${esc(formatIndianInput(v))}" ${extra}>`:`<input name="${n}" type="${type}" value="${esc(v)}" ${extra}>`;
+const input=(n,v,type='text',extra='')=>type==='date'?dateEditor(n,v,extra):type==='number'?`<input name="${n}" type="text" inputmode="decimal" data-number value="${esc(formatIndianInput(v))}" ${extra}>`:`<input name="${n}" type="${type}" value="${esc(v)}" ${extra}>`;
 const area=(n,v)=>`<textarea name="${n}">${esc(v)}</textarea>`;
 const select=(n,opts,v)=>`<select name="${n}">${opts.map(([k,l])=>`<option value="${esc(k)}" ${k===v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
 const amount=(n,v)=>input(n,v,'number','min="0" step="0.01" required');
@@ -509,139 +559,547 @@ function balancePaise(value){
  const n=numericValue(value),cents=Math.round(n*100);
  return Number.isFinite(n)&&Number.isSafeInteger(cents)&&Math.abs(n-cents/100)<1e-7?cents:NaN;
 }
-function calculateOpeningBalance(values,edited,previous=[]){
- const keys=balanceKeys;
- const history=previous.filter(k=>k!==edited);
+function calculateOpeningBalance(values,edited,previous=[],prior=0){
+ const keys=balanceKeys,history=previous.filter(k=>k!==edited);
  if(!keys.includes(edited))return null;
- const other=history.at(-1)||(edited==='advance'?'pending':'advance');
+ const other=history.at(-1)||(edited==='advance'?'total':edited==='pending'?'total':'advance');
  const anchors=[other,edited],derived=keys.find(k=>!anchors.includes(k));
- const cents=Object.fromEntries(keys.map(k=>[k,balancePaise(values[k])]));
- if(!Number.isSafeInteger(cents[other])||!Number.isSafeInteger(cents[edited]))return null;
- if(derived==='total')cents.total=cents.advance+cents.pending;
- if(derived==='advance')cents.advance=cents.total-cents.pending;
- if(derived==='pending')cents.pending=cents.total-cents.advance;
- if(!keys.every(k=>Number.isSafeInteger(cents[k]))||cents.total<0||cents.advance<0)return null;
- return {anchors,derived,values:Object.fromEntries(keys.map(k=>[k,cents[k]/100]))};
+ const v=Object.fromEntries(keys.map(k=>[k,balancePaise(values[k])]));
+ if(!Number.isSafeInteger(v[other])||!Number.isSafeInteger(v[edited]))return null;
+ if(derived==='total')v.total=prior+v.advance-v.pending;
+ if(derived==='advance')v.advance=v.pending-prior+v.total;
+ if(derived==='pending')v.pending=prior+v.advance-v.total;
+ if(!keys.every(k=>Number.isSafeInteger(v[k]))||v.total<0||v.advance<0)return null;
+ return {anchors,derived,values:Object.fromEntries(keys.map(k=>[k,v[k]/100]))};
+}
+const profilePrior=f=>Number(f.dataset.priorBalance||0);
+function colorPendingInput(field,value){
+ field.classList?.remove('balance-positive','balance-negative','balance-neutral');
+ field.classList?.add(value>0?'balance-positive':value<0?'balance-negative':'balance-neutral');
 }
 function openingBalancePreview(form){
  const fields=Object.fromEntries(balanceKeys.map(k=>[k,form.elements[k]]));
- const cents=Object.fromEntries(balanceKeys.map(k=>[k,balancePaise(fields[k].value)]));
- const valid=balanceKeys.every(k=>Number.isSafeInteger(cents[k])&&fields[k].validity.valid)&&cents.total>=0&&cents.advance>=0&&cents.total===cents.advance+cents.pending;
+ const v=Object.fromEntries(balanceKeys.map(k=>[k,balancePaise(fields[k].value)]));
+ const valid=balanceKeys.every(k=>Number.isSafeInteger(v[k])&&fields[k].validity.valid)&&v.total>=0&&v.advance>=0&&v.pending===profilePrior(form)+v.advance-v.total;
  const out=form.querySelector('[data-opening-result]');
- out.textContent=!valid?'Enter valid amounts to calculate the balance.':cents.pending>0?'Pending '+money(cents.pending/100):cents.pending<0?'Overpaid '+money(-cents.pending/100):'Fully paid · '+money(0);
- out.className='opening-result '+(!valid?'muted':cents.pending>0?'negative':'positive');
+ out.textContent=!valid?'Enter valid amounts to calculate the balance.':'Pending '+signedMaterialMoney(v.pending/100);
+ out.className='opening-result '+(!valid?'muted':materialBalanceClass(v.pending));
+ colorPendingInput(fields.pending,valid?v.pending:0);
+ if(valid&&v.pending>0&&!fields.pending.value.startsWith('+')&&document.activeElement!==fields.pending)setNumberField(fields.pending,v.pending/100);
 }
 function syncOpeningBalance(form,edited){
  const fields=Object.fromEntries(balanceKeys.map(k=>[k,form.elements[k]]));
  for(const k of balanceKeys)validateNumberField(fields[k]);
- const result=calculateOpeningBalance(Object.fromEntries(balanceKeys.map(k=>[k,fields[k].value])),edited,(form.dataset.balanceAnchors||'').split(',').filter(Boolean));
+ const result=calculateOpeningBalance(Object.fromEntries(balanceKeys.map(k=>[k,fields[k].value])),edited,(form.dataset.balanceAnchors||'').split(',').filter(Boolean),profilePrior(form));
  if(result){
   setNumberField(fields[result.derived],result.values[result.derived]);
   form.dataset.balanceAnchors=result.anchors.join(',');
  }else if(fields[edited].value!==''){
-  fields[edited].setCustomValidity('Total and advance must be non-negative. Enter a valid balance.');
+  fields[edited].setCustomValidity('Salary and payment must be non-negative. Enter a valid balance.');
  }
  openingBalancePreview(form);
 }
-function openingBalanceFields(r=null,m=today().slice(0,7)){
- const total=r?amt(r.base+r.extras):0,advance=r?r.paid:0,pending=r?payDue(r):0;
- const status=pending>0?'Pending '+money(pending):pending<0?'Overpaid '+money(-pending):'Fully paid · '+money(0);
- return `<div class="opening-balance wide"><div class="opening-title"><b>${r?'Payment details':'Opening balance'}</b><small>${esc(m)} · IST</small></div><div class="opening-fields">${field('Total (₹)',amount('total',total))}${field('Advance (₹)',amount('advance',advance))}${field('Pending (₹)',input('pending',pending,'number','step="0.01" required'))}</div>${r?`<div class="employee-extra-field">${field('Extras (₹)',amount('extras',r.extras))}<small class="muted">Included in total</small></div>`:''}<p class="muted opening-help">Enter any two amounts; the third calculates automatically. Advance is money already paid.${r?' Changes apply to this month only.':''}</p><div class="employee-balance-result"><div data-opening-result class="opening-result ${pending>0?'negative':'positive'}" role="status" aria-live="polite">${status}</div>${r?'<button type="button" class="mini" data-action="fill-employee-paid">Mark paid</button>':''}</div></div>`;
+// Existing extras are included in the displayed salary total; they are no
+// longer separate editable fields. Keeping their original split where possible
+// preserves legacy balances and the last regular salary used as the new default.
+function salaryAmountsFromTotal(total,old){
+ const extras=old&&cents(old.extras)<=cents(total)?old.extras:0;
+ return {base:(cents(total)-cents(extras))/100,extras};
 }
-function employeePhotoFields(p){
- if(!p)return field('Profile photo (optional)','<input type="file" name="photo" accept="image/jpeg,image/png,image/webp,image/gif">',true);
- return `<div class="employee-edit-photo wide">${avatar(p.photo)}<div class="employee-photo-fields">${field(validPhoto(p.photo)?'Change profile photo (optional)':'Profile photo (optional)','<input type="file" name="photo" accept="image/jpeg,image/png,image/webp,image/gif">',true)}${validPhoto(p.photo)?'<label class="remove-employee-photo"><input type="checkbox" name="removePhoto"> Remove current photo</label>':''}</div></div>`;
-}
-function readEmployeeBalance(f,editing){
- const total=balancePaise(f.get('total')),advance=balancePaise(f.get('advance')),pending=balancePaise(f.get('pending')),extras=editing?balancePaise(f.get('extras')):0;
- if(![total,advance,pending,extras].every(Number.isSafeInteger)||total<0||advance<0||extras<0||total!==advance+pending)throw Error('Total must equal advance plus pending.');
- if(extras>total)throw Error('Extras cannot exceed the total amount.');
+function readEmployeeBalance(f,editing,prior=0,old){
+ const total=balancePaise(f.get('total')),advance=balancePaise(f.get('advance')),pending=balancePaise(f.get('pending'));
+ if(![total,advance,pending].every(Number.isSafeInteger)||total<0||advance<0||pending!==prior+advance-total)throw Error('Pending must equal the previous balance plus payment minus salary.');
  if(!validCash(total/100)||!validCash(advance/100))throw Error('Enter valid non-negative amounts.');
- return {base:(total-extras)/100,extras:extras/100,paid:advance/100,total:total/100};
+ return {...salaryAmountsFromTotal(total/100,old),paid:advance/100,total:total/100};
+}
+function employeeEntryFields(p,r,prior){
+ const total=r?amt(r.base+r.extras):p?salaryDefault(p):0,paid=r?.amount||0,pending=(prior+cents(paid)-cents(total))/100;
+ const headings=['Date joined','Job title','Salary / total (₹)','Payment (₹)','Pending (₹)',...(p?['Notes']:[])];
+ const cells=[input('joined',p?.joined||today(),'date','required aria-label="Date joined"'),input('job',p?.job||'','text','maxlength="150" placeholder="Job title" aria-label="Job title"'),amount('total',total),amount('advance',paid),input('pending',pending>0?'+'+pending:pending,'number','step="0.01" required class="'+(pending>0?'balance-positive':pending<0?'balance-negative':'balance-neutral')+'"')];
+ if(p)cells.push(area('notes',p.notes));
+ const nameBox=p?`<div class="account-name-editor" id="employeeNameEditor" hidden>${field('Rename employee',input('name',p.name,'text','required maxlength="100" aria-label="Employee name"'))}</div>`:`<div class="account-name-editor">${field('Employee name',input('name','','text','required maxlength="100" placeholder="Enter employee name" aria-label="Employee name"'))}</div>`;
+ const hint=p&&r?'Latest salary row · '+(r.date?dateLabel(r.date):r.legacyMonth+' · date not set')+' · Previous balance '+signedMaterialMoney(prior/100):'Enter any two of salary, payment and pending.';
+ return `<div class="sheet-toolbar"><div><div class="muted sheet-help">${esc(hint)}</div></div>${p?'<button type="button" class="mini" data-action="rename-employee">Rename</button>':''}</div>${nameBox}<div class="sheet-scroll profile-entry"><table class="records entry-sheet employee-profile-sheet"><thead><tr>${headings.map(h=>`<th scope="col">${h}</th>`).join('')}</tr></thead><tbody><tr class="profile-draft">${cells.map(x=>`<td>${x}</td>`).join('')}</tr></tbody></table></div><div class="employee-balance-result sheet-profile-status"><div data-opening-result class="opening-result ${materialBalanceClass(pending)}" role="status">Pending ${signedMaterialMoney(pending)}</div>${p?'<button type="button" class="mini" data-action="fill-employee-paid">Mark paid</button>':''}</div>`;
 }
 function editPerson(id){
  const p=id?person(id):null;if(id&&!p)return;
- const selectedMonth=p?month:today().slice(0,7),r=p?pay(p,selectedMonth):null;
- show(p?'Edit person':'Add person',`<div class="formgrid">${field('Full name',input('name',p?.name||'','text','required maxlength="100"'))}${field('Job title',input('job',p?.job||'','text','maxlength="150" placeholder="e.g. Supervisor"'))}${field('Date joined',input('joined',p?.joined||today(),'date','required'),true)}${openingBalanceFields(r,selectedMonth)}${p?field('Notes',area('notes',p.notes),true):''}${employeePhotoFields(p)}</div>`,async f=>{
-  const n=String(f.get('name')||'').trim(),job=String(f.get('job')||'').trim(),joined=f.get('joined');
+ const rows=p?salaryRows(id):[],r=salaryChronological(rows).at(-1),prior=r?salaryPriorBalance(rows,r.id,salaryDate(r)):0;
+ let savedId=id;
+ show(p?esc(p.name):'New employee',employeeEntryFields(p,r,prior),async f=>{
+  const n=String(f.get('name')||'').trim(),job=String(f.get('job')||'').trim(),joined=parseDateInput(f.get('joined'));
   if(!n)throw Error('Enter a name');
   if(!civilValid(joined))throw Error('Enter a valid joining date.');
-  const balance=readEmployeeBalance(f,!!p),changedBalance=!p||['base','extras','paid'].some(k=>balance[k]!==r[k]);
-  if(changedBalance&&joined.slice(0,7)>selectedMonth&&(balance.total||balance.paid))throw Error('Payment details cannot be recorded before the joining month.');
-  const file=f.get('photo'),photo=file?.size?await processPhoto(file):undefined;
+  const balance=readEmployeeBalance(f,!!p,prior,r);
   if(p){
    Object.assign(p,{name:n,job,joined,notes:String(f.get('notes')||'')});
-   if(photo!==undefined)p.photo=photo;else if(f.get('removePhoto'))delete p.photo;
-   if(changedBalance)state.payroll[payrollKey(p.id,selectedMonth)]={...r,base:balance.base,extras:balance.extras,paid:balance.paid};
+   const changedBalance=r?balance.base!==r.base||balance.extras!==r.extras||balance.paid!==r.amount:balance.total!==salaryDefault(p,rows)||balance.paid!==0;
+   if(changedBalance){
+    const next={...(r||{id:uid(),date:today()}),base:balance.base,extras:balance.extras,amount:balance.paid};
+    saveSalaryRows(id,r?rows.map(x=>x.id===r.id?next:x):[...rows,next]);
+    if(balance.base>0)p.salary=balance.base;
+   }
   }else{
-   const newId=uid();
-   state.people.push({id:newId,photo,name:n,tag:'',job,mode:'salary',salary:balance.total,joined,notes:'',details:'',docs:[],archived:false});
-   if(balance.total||balance.paid)state.payroll[payrollKey(newId,selectedMonth)]={base:balance.base,extras:balance.extras,paid:balance.paid,notes:''};
-   month=today().slice(0,7);if(route!=='employees')navigate('employees');
+   const newId=uid();savedId=newId;
+   state.people.push({id:newId,name:n,tag:'',job,mode:'salary',salary:balance.base,joined,notes:'',details:'',docs:[],archived:false});
+   saveSalaryRows(newId,balance.total||balance.paid?[{id:uid(),date:joined,base:balance.base,extras:balance.extras,amount:balance.paid}]:[]);
+   if(route!=='employees')navigate('employees');
   }
- },p&&state.payroll[payrollKey(p.id,selectedMonth)]?`<button type="button" class="danger" data-action="reset-salary" data-id="${p.id}" data-month="${selectedMonth}">Delete month details</button>`:'');
- if(p){const form=$('#editForm');form.dataset.extrasValue=String(r.extras);form.dataset.balanceAnchors='advance,total'}
-}
-function syncEmployeeExtras(form){
- const extra=form.elements.extras,previous=balancePaise(form.dataset.extrasValue),next=balancePaise(extra.value),total=balancePaise(form.elements.total.value),advance=balancePaise(form.elements.advance.value);
- if(!validateNumberField(extra)||![previous,next,total,advance].every(Number.isSafeInteger)||next<0)return;
- if(total<previous){form.dataset.extrasValue=String(next/100);return}
- const revised=total-previous+next;
- if(!Number.isSafeInteger(revised)||revised<0)return;
- setNumberField(form.elements.total,revised/100);setNumberField(form.elements.pending,(revised-advance)/100);
- form.dataset.extrasValue=String(next/100);form.dataset.balanceAnchors='advance,total';openingBalancePreview(form);
+ },'',{wide:true,sheetForm:true,afterSave:()=>openSalarySheet(savedId)});
+ const form=$('#editForm');form.dataset.priorBalance=String(prior);form.dataset.balanceAnchors='total,advance';
 }
 function fillEmployeePaid(form){
- const total=balancePaise(form.elements.total.value);
+ const total=balancePaise(form.elements.total.value),payment=total-profilePrior(form);
  if(!Number.isSafeInteger(total)||total<0){toast('Enter a valid total first.');return}
- setNumberField(form.elements.advance,total/100);setNumberField(form.elements.pending,0);form.dataset.balanceAnchors='total,advance';openingBalancePreview(form);
+ setNumberField(form.elements.advance,Math.max(0,payment)/100);setNumberField(form.elements.pending,Math.max(0,-payment)/100);form.dataset.balanceAnchors='total,advance';openingBalancePreview(form);
 }
 
 function documents(id){let p=person(id);show(`Documents · ${esc(p.name)}`,`<p>Attachments are stored locally and included in backup files. Maximum 10 MB per file.</p><input type="file" id="docUpload" multiple data-id="${id}"><div class="filelist">${p.docs.map(d=>`<div class="lineitem"><span>${esc(d.name)} <small class="muted">(${Math.ceil(d.size/1024)} KB)</small></span><div class="inline"><button class="mini" data-action="download-doc" data-id="${id}" data-doc="${d.id}">Download</button><button class="mini danger" data-action="delete-doc" data-id="${id}" data-doc="${d.id}">Remove</button></div></div>`).join('')||'<p class="muted">No documents attached.</p>'}</div>`)}
 function download(blob,filename){let a=document.createElement('a'),url=URL.createObjectURL(blob);a.href=url;a.download=filename;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function backup(){download(new Blob([JSON.stringify({format:'Sorter backup',exportedAt:new Date().toISOString(),data:state})],{type:'application/json'}),`Sorter-backup-${today()}-${Date.now()}.sorter`);toast('Backup exported. Keep a copy somewhere safe.')}
-async function processPhoto(file){
- if(!['image/jpeg','image/png','image/webp','image/gif'].includes(file.type)||file.size>15*1024*1024)throw Error('Choose a JPG, PNG, WebP or GIF image under 15 MB.');
- const url=URL.createObjectURL(file);try{let img=new Image();img.src=url;await img.decode();if(!img.naturalWidth||!img.naturalHeight)throw Error('Invalid image');const side=Math.min(img.naturalWidth,img.naturalHeight),canvas=document.createElement('canvas');canvas.width=canvas.height=Math.min(512,side);let ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,canvas.width,canvas.height);let result=canvas.toDataURL('image/jpeg',.85);if(!validPhoto(result))throw Error('Could not process photo');return result}finally{URL.revokeObjectURL(url)}
-}
-function photoControls(photo,id=''){return `<div class="photo-controls">${avatar(photo)}<div><b>${id?'Employee photo':'Your profile photo'}</b><div class="muted photo-hint">Optional · stored on this laptop</div><div class="inline"><button type="button" class="mini" data-action="choose-photo" data-id="${id}">${validPhoto(photo)?'Change image':'Add image'}</button>${validPhoto(photo)?`<button type="button" class="mini danger" data-action="remove-photo" data-id="${id}">Remove</button>`:''}</div></div></div>`}
-function employeePhoto(id){let p=person(id);if(p)show(`Profile photo · ${esc(p.name)}`,photoControls(p.photo,id))}
-function settings(){show('Profile & settings',`${photoControls(state.profilePhoto)}<div class="notice cloud-account"><b>Signed in as ${esc(SorterCloud.user()?.email||'')}</b><p>Records are saved on this device and synced to your private cloud workspace when online. Keep independent backups. Large workspaces may exceed the prototype limit.</p><div class="cloud-controls"><button data-action="cloud-sync">Sync now</button><button data-action="cloud-reload">Load cloud copy</button><button data-action="cloud-signout">Sign out</button></div><a href="mobile.html" target="_blank" rel="noopener">Open mobile viewer</a></div><div class="lineitem"><div><b>Export backup</b><div class="muted">Save a complete independent file.</div></div><button data-action="export">Save file</button></div><div class="lineitem"><div><b>Restore backup</b><div class="muted">Replace current data with a saved file.</div></div><button data-action="restore">Load file</button></div><div class="lineitem"><div><b>Persistent storage</b><div class="muted">Request protection from automatic browser eviction.</div></div><button data-action="persistent">Request</button></div>`)}
-function validate(s){if(!s||s.version!==1||!Array.isArray(s.people)||!Array.isArray(s.purchases)||!s.attendance||typeof s.attendance!=='object'||!s.payroll||typeof s.payroll!=='object')throw Error('Invalid or unsupported backup');if(s.profilePhoto!==undefined&&!validPhoto(s.profilePhoto))throw Error('Invalid profile photo');let ids=new Set(), validId=x=>typeof x==='string'&&/^[\w-]+$/.test(x), str=x=>typeof x==='string', nonneg=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0, dt=x=>str(x)&&/^\d{4}-\d{2}-\d{2}$/.test(x), mon=x=>str(x)&&/^\d{4}-\d{2}$/.test(x);for(let p of s.people){if(p.photo!==undefined&&!validPhoto(p.photo))throw Error('Invalid employee photo');if(p.material!==undefined&&!str(p.material))throw Error('Invalid employee material');if(!validId(p.id)||ids.has(p.id)||![p.name,p.tag,p.job,p.notes,p.details].every(str)||!['salary','custom','both'].includes(p.mode)||!nonneg(p.salary)||!dt(p.joined)||!Array.isArray(p.docs))throw Error('Invalid employee data');ids.add(p.id);for(let d of p.docs)if(!validId(d.id)||!str(d.name)||!nonneg(d.size)||!str(d.data)||!/^data:[^,]*;base64,[A-Za-z0-9+/=]*$/.test(d.data))throw Error('Invalid document data')}let purchases=new Set();for(let r of s.purchases){if(r.groupId!==undefined&&(!validId(r.groupId)||r.personId)||!validId(r.id)||purchases.has(r.id)||!str(r.personId)||(r.personId&&!ids.has(r.personId))||(r.contact!==undefined&&!str(r.contact))||!str(r.item)||!str(r.notes)||!dt(r.date)||!nonneg(r.price)||!nonneg(r.paid)||!validQty(r.qty1)||!validQty(r.qty2))throw Error('Invalid purchase data');purchases.add(r.id)}for(let [d,a] of Object.entries(s.attendance)){if(!dt(d)||!a||typeof a!=='object')throw Error('Invalid attendance data');for(let [id,v] of Object.entries(a))if(!ids.has(id)||!['present','absent'].includes(v))throw Error('Invalid attendance entry')}for(let [k,r] of Object.entries(s.payroll)){let [id,m]=k.split('|');if(!ids.has(id)||!mon(m)||![r.base,r.extras,r.paid].every(nonneg)||!str(r.notes))throw Error('Invalid payroll record')}if(s.receivables===undefined)s.receivables=[];validateReceivables(s.receivables,ids);const contacts=new Map();for(const r of [...s.purchases,...s.receivables]){if(r.groupId===undefined)continue;const n=normalizedContact(r.contact);if(!n||contacts.has(r.groupId)&&contacts.get(r.groupId)!==n)throw Error('Invalid contact history');contacts.set(r.groupId,n)}return s}
+
+function settings(){show('Settings',`<div class="notice">Your primary records stay in this browser profile on this laptop. Clearing site data can erase them. Online viewing is optional. Backups include employee documents, party records, material records, salary records and any historical data.</div><div class="lineitem"><div><b>Export backup</b><div class="muted">Save a complete independent file.</div></div><button data-action="export">Save file</button></div><div class="lineitem"><div><b>Restore backup</b><div class="muted">Replace current data with a saved file.</div></div><button data-action="restore">Load file</button></div><div class="lineitem"><div><b>Persistent storage</b><div class="muted">Request protection from automatic browser eviction.</div></div><button data-action="persistent">Request</button></div>${window.SorterDesktopCloud?.settingsHTML()||''}`)}
+function validate(s){if(!s||s.version!==1||!Array.isArray(s.people)||!Array.isArray(s.purchases)||!s.attendance||typeof s.attendance!=='object'||!s.payroll||typeof s.payroll!=='object')throw Error('Invalid or unsupported backup');if(s.profilePhoto!==undefined&&!validPhoto(s.profilePhoto))throw Error('Invalid profile photo');let ids=new Set(), validId=x=>typeof x==='string'&&/^[\w-]+$/.test(x), str=x=>typeof x==='string', nonneg=x=>typeof x==='number'&&Number.isFinite(x)&&x>=0, dt=x=>str(x)&&/^\d{4}-\d{2}-\d{2}$/.test(x), mon=x=>str(x)&&/^\d{4}-\d{2}$/.test(x);for(let p of s.people){if(p.photo!==undefined&&!validPhoto(p.photo))throw Error('Invalid employee photo');if(p.material!==undefined&&!str(p.material))throw Error('Invalid employee material');if(!validId(p.id)||ids.has(p.id)||![p.name,p.tag,p.job,p.notes,p.details].every(str)||!['salary','custom','both'].includes(p.mode)||!nonneg(p.salary)||!dt(p.joined)||!Array.isArray(p.docs))throw Error('Invalid employee data');ids.add(p.id);for(let d of p.docs)if(!validId(d.id)||!str(d.name)||!nonneg(d.size)||!str(d.data)||!/^data:[^,]*;base64,[A-Za-z0-9+/=]*$/.test(d.data))throw Error('Invalid document data')}let purchases=new Set();for(let r of s.purchases){if(r.groupId!==undefined&&(!validId(r.groupId)||r.personId)||!validId(r.id)||purchases.has(r.id)||!str(r.personId)||(r.personId&&!ids.has(r.personId))||(r.contact!==undefined&&!str(r.contact))||!str(r.item)||!str(r.notes)||!dt(r.date)||!nonneg(r.price)||!nonneg(r.paid)||!validQty(r.qty1)||!validQty(r.qty2)||r.manualTotal!==undefined&&typeof r.manualTotal!=='boolean'||isRateRecord(r)&&(r.rate!==null&&!validCash(r.rate)||!validCash(r.price)||!validCash(r.paid)||!r.manualTotal&&cents(r.price)!==cents(r.qty1==null||r.rate===null?0:amt(r.qty1*r.rate))))throw Error('Invalid purchase data');purchases.add(r.id)}for(let [d,a] of Object.entries(s.attendance)){if(!dt(d)||!a||typeof a!=='object')throw Error('Invalid attendance data');for(let [id,v] of Object.entries(a))if(!ids.has(id)||!['present','absent'].includes(v))throw Error('Invalid attendance entry')}for(let [k,r] of Object.entries(s.payroll)){let [id,m]=k.split('|');if(!ids.has(id)||!mon(m)||![r.base,r.extras,r.paid].every(nonneg)||!str(r.notes))throw Error('Invalid payroll record');validatePayrollHistory(r)}validateSalaryEntries(s.salaryEntries,ids);if(s.receivables===undefined)s.receivables=[];validateReceivables(s.receivables,ids);const contacts=new Map();for(const r of [...s.purchases,...s.receivables]){if(r.groupId===undefined)continue;const n=normalizedContact(r.contact);if(!n||contacts.has(r.groupId)&&contacts.get(r.groupId)!==n)throw Error('Invalid contact history');contacts.set(r.groupId,n)}return s}
 async function restore(file){try{let parsed=JSON.parse(await file.text());if(parsed.format!=='Sorter backup')throw Error('Not a Sorter backup');let next=validate(parsed.data);if(!confirm(`Restore ${next.people.length} people, ${next.purchases.length} material records and ${next.receivables.length} party records, plus all other records in this backup? This replaces ALL current records. Export a backup first if needed.`))return;let prev=state;state=next;try{await persist()}catch(e){state=prev;throw e}expanded.clear();selectedPerson=null;search='';modal.close();render();toast('Backup restored')}catch(e){toast(e.message||'Restore failed')}}
-document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.disabled)return;if(b.dataset.nav){navigate(b.dataset.nav);return}let {action,id,value,month:m,doc}=b.dataset;if(!action)return;let p=person(id);switch(action){case 'cloud-sync':if(cloudBlocked)toast('Cloud conflict. Export a backup before loading the cloud copy.');else if(!dirty)toast('No changes waiting to sync.');else syncCloud();break;case 'cloud-reload':reloadCloud();break;case 'cloud-signout':if(cloudBusy){toast('Wait for sync to finish.');break}if(!dirty||confirm('Pending changes stay saved on this device. Sign out?'))writeQueue.then(()=>location.reload()).catch(()=>toast('Local save failed. Export a backup before signing out.'));break;case 'save-form':saveFormByClick(b,e);break;case 'close':modal.close();break;case 'back-modal':if(modalBack)modalBack();else modal.close();break;case 'employee-history':employeeHistory(id);break;case 'ledger-history':showLedgerHistory(b.dataset.kind,b.dataset.key);break;case 'new-ledger':{const kind=b.dataset.kind;(kind==='material'?editMaterial:editReceivable)(undefined,'',()=>chooseLedgerEntry(kind));break}case 'continue-ledger':{const kind=b.dataset.kind,key=b.dataset.key,fromPicker=modal.open&&modalContext?.type==='picker';(kind==='material'?editMaterial:editReceivable)(undefined,key,fromPicker?()=>chooseLedgerEntry(kind):()=>showLedgerHistory(kind,key));break}case 'export':backup();break;case 'restore':$('#restoreFile').click();break;case 'persistent':(async()=>{try{let ok=await navigator.storage?.persist?.();toast(ok?'Persistent storage granted':'Browser did not grant persistent storage. Keep backups.')}catch{toast('Persistent storage not available')}})();break;case 'add-person':editPerson();break;case 'edit-person':editPerson(id);break;case 'fill-employee-paid':fillEmployeePaid($('#editForm'));break;case 'employee-delete-menu':employeeDeleteMenu(id);break;case 'delete-person':deleteEmployee(id);break;case 'delete-person-detail':deletePersonDetail(id,value);break;case 'reset-salary':resetSalaryDetails(id,m);break;case 'choose-photo':{let f=$('#photoFile');f.dataset.id=id||'';f.click();break}case 'remove-photo':{if(confirm('Delete this profile photo?'))commitDeletion(()=>{if(id&&p)delete p.photo;else if(!id)delete state.profilePhoto},()=>id?employeePhoto(id):settings());break}case 'archive':if(p.archived){p.archived=false;delete p.archivedDate;modal.close();changed()}else if(confirm(`Archive ${p.name}? Existing records are retained.`)){p.archived=true;p.archivedDate=today();modal.close();changed()}break;case 'add-material':chooseLedgerEntry('material');break;case 'edit-material':{const r=state.purchases.find(x=>x.id===id);if(r)editMaterial(id,'',()=>showLedgerHistory('material',ledgerKey(r)));break}case 'delete-material':deleteMaterial(id);break;case 'add-receivable':chooseLedgerEntry('receivables');break;case 'edit-receivable':{const r=state.receivables.find(x=>x.id===id);if(r)editReceivable(id,'',()=>showLedgerHistory('receivables',ledgerKey(r)));break}case 'receive-payment':editReceipt(id);break;case 'settle-receivable':settleReceivable(id);break;case 'fill-receipt-balance':{const f=$('#editForm');setNumberField(f.elements.amount,value);f.elements.amount.dispatchEvent(new Event('input',{bubbles:true}));break}case 'receivable-history':showReceipts(id);break;case 'edit-receipt':editReceipt(id,doc);break;case 'delete-receipt':removeReceipt(id,doc);break;case 'delete-receivable':removeReceivable(id);break;case 'documents':documents(id);break;case 'download-doc':{let d=p.docs.find(x=>x.id===doc);if(d){let bytes=Uint8Array.from(atob(d.data.split(',')[1]),c=>c.charCodeAt(0));download(new Blob([bytes],{type:'application/octet-stream'}),d.name)}break}case 'delete-doc':if(p&&p.docs.some(x=>x.id===doc)&&confirm('Delete this attachment?')){commitDeletion(()=>{p.docs=p.docs.filter(x=>x.id!==doc)},()=>documents(id))}break;}});
-document.addEventListener('change',async e=>{let t=e.target;if(t.id==='photoFile'&&t.files[0]){let id=t.dataset.id||'',file=t.files[0];t.value='';try{let data=await processPhoto(file);if(id){let p=person(id);if(!p)throw Error('Person not found');p.photo=data}else state.profilePhoto=data;render();await persist();if(modal.open)id?employeePhoto(id):settings();toast('Profile photo updated')}catch(err){toast(err.message||'Could not load image')}return}if(t.id==='month'){if(!t.value||!t.validity.valid||t.value>today().slice(0,7)){t.value=month;toast('Choose a valid month no later than the current month (IST).');return}month=t.value;render()}if(t.id==='restoreFile'&&t.files[0]){await restore(t.files[0]);t.value=''}if(t.id==='docUpload'){let p=person(t.dataset.id);try{for(let f of t.files){if(f.size>10*1024*1024){toast(`${f.name} is over 10 MB`);continue}let data=await new Promise((resolve,reject)=>{let reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)});p.docs.push({id:uid(),name:f.name,size:f.size,data})}changed();documents(p.id)}catch{toast('Could not attach file')}}});
-document.addEventListener('input',e=>{let t=e.target;if(t.form?.querySelector('[data-opening-result]')){if(balanceKeys.includes(t.name)){syncOpeningBalance(t.form,t.name);return}if(t.name==='extras'){syncEmployeeExtras(t.form);return}}if(t.dataset.noteId){let p=person(t.dataset.noteId);if(p){p.notes=t.value;resizeNote(t);persist().catch(()=>{})}return}if(t.id==='historySearch'&&modalContext?.type==='ledger'){
+// V20: row editors stay in a single sheet. Draft rows are never stored until Save.
+let sheet=null,sheetBusy=false;
+const sheetKinds=['material','receivables','salary','receipt'];
+const sheetLabels={material:'Material',receivables:'Party',salary:'Employee payments',receipt:'Received payments'};
+const sheetHeaders={
+ material:['Date','Material','Quantity','×','Rate (₹)','Total balance (₹)','Give (₹)','Pending (₹)','Notes','Action'],
+ receivables:['Date','Party name','Method','UPI ID','Amount (₹)','Total amount (₹)','Action'],
+ salary:['Date','Job title','Salary (₹)','Payment (₹)','Pending (₹)','Action'],
+ receipt:['Date received','Party name','Method','Payment details','Received (₹)','Pending (₹)','Action']
+};
+const sheetMoney=(n,v,required=false)=>input(n,v,'number',`min="0" max="${MAX_CENTS/100}" step="0.01" aria-label="${esc(n)}" ${required?'required':''}`);
+const sheetQty=(n,v)=>input(n,v??'','number',`min="0" max="${MAX_QTY}" step="any" aria-label="${esc(n)}" placeholder="—"`);
+const sheetStatic=(value,cls='')=>`<td class="${cls}">${value}</td>`;
+const sheetCell=(html,cls='')=>`<td class="${cls}">${html}</td>`;
+const sheetBtn=(action,label,attrs='',cls='mini')=>`<button type="button" class="${cls}" data-action="${action}" ${attrs}>${label}</button>`;
+const sheetName=()=>sheet.kind==='receipt'?debtorName(sheetReceipt()):sheet.kind==='salary'?name(sheet.id):sheet.key?(ledgerGroup(sheet.kind,sheet.key)?.name||contactSet(sheet.key)?.name||(sheet.key.startsWith('e:')?name(sheet.key.slice(2)):'No name')):'New contact';
+const sheetDraftId=d=>`data-sheet-id="${esc(d.id)}"`;
+// Calculate chronologically, then display newest first (including same-day rows).
+const sheetOrder=(a,b)=>a.date.localeCompare(b.date);
+function paymentData(r){
+ const payments=Array.isArray(r.paymentEntries)?r.paymentEntries:[];
+ return {openingPaid:r.openingPaid??r.paid,paymentEntries:payments};
+}
+function paidFromRows(opening,rows){return (cents(opening)+rows.reduce((sum,r)=>sum+cents(r.amount),0))/100}
+function payrollWithRows(r,opening,rows,base=r.base,extras=r.extras){
+ const paid=paidFromRows(opening,rows);
+ if(!validCash(base)||!validCash(extras)||!validCash(amt(base+extras))||!validCash(opening)||!validCash(paid))throw Error('Enter valid salary and payment amounts.');
+ return {...r,base,extras,paid,openingPaid:opening,paymentEntries:rows};
+}
+function validatePayrollHistory(r){
+ if(r.openingDate!==undefined&&!civilValid(r.openingDate))throw Error('Invalid employee payment date');
+ if(r.paymentEntries===undefined&&r.openingPaid===undefined)return;
+ if(!Array.isArray(r.paymentEntries)||!validCash(r.openingPaid)||r.openingDate!==undefined&&!civilValid(r.openingDate))throw Error('Invalid employee payment history');
+ const ids=new Set();
+ for(const p of r.paymentEntries){
+  if(!p||typeof p.id!=='string'||!/^[\w-]+$/.test(p.id)||ids.has(p.id)||!civilValid(p.date)||!validCash(p.amount)||p.amount<=0)throw Error('Invalid employee payment row');
+  ids.add(p.id);
+ }
+ if(cents(paidFromRows(r.openingPaid,r.paymentEntries))!==cents(r.paid))throw Error('Employee payment history does not match paid amount');
+}
+function validateSalaryEntries(entries,peopleIds){
+ if(entries===undefined)return;
+ if(!entries||typeof entries!=='object'||Array.isArray(entries))throw Error('Invalid employee salary ledger');
+ for(const [id,rows] of Object.entries(entries)){
+  if(!peopleIds.has(id)||!Array.isArray(rows))throw Error('Invalid employee salary ledger');
+  const seen=new Set();
+  for(const r of rows){
+   const knownMonth=typeof r?.legacyMonth==='string'&&/^\d{4}-(0[1-9]|1[0-2])$/.test(r.legacyMonth);
+   if(!r||typeof r.id!=='string'||!/^[-\w]+$/.test(r.id)||seen.has(r.id)||!(civilValid(r.date)||r.date===''&&knownMonth)||![r.base,r.extras,r.amount].every(validCash)||!validCash(amt(r.base+r.extras)))throw Error('Invalid employee salary entry');
+   seen.add(r.id);
+  }
+ }
+}
+function hasSheetDrafts(){return !!(sheet&&modal.open&&modalContext?.type==='sheet'&&sheet.drafts.length)}
+function allowLeaveSheet(){return !hasSheetDrafts()||confirm('Discard the unsaved spreadsheet rows?')}
+function openLedgerSheet(kind,key='',add=false,recordId=''){
+ if(kind!=='material'&&kind!=='receivables')return;
+ if(hasSheetDrafts()&&!allowLeaveSheet())return;
+ if(recordId){const old=ledgerRecords(kind).find(r=>r.id===recordId);if(!old)return;key=ledgerKey(old)}
+ if(key&&!ledgerGroup(kind,key)&&!add){if(modal.open)modal.close();return}
+ sheet={kind,key,newName:'',drafts:[],query:''};
+ if(add||recordId)sheet.drafts.push(makeSheetDraft(recordId));
+ renderSheet();if(!key)$('#sheetAccountName')?.focus();else focusSheetDraft();
+}
+function openSalarySheet(id,m=month,add=false){
+ if(!person(id))return;
+ if(hasSheetDrafts()&&!allowLeaveSheet())return;
+ sheet={kind:'salary',id,m,drafts:[],query:'',showTotals:false};
+ if(add)sheet.drafts.push(makeSheetDraft());
+ renderSheet();focusSheetDraft();
+}
+function sheetSalary(){return salaryRows(sheet.id)}
+function sheetReceipt(){return state.receivables.find(r=>r.id===sheet.id)}
+function openReceiptSheet(id,add=false,paymentId='',fullyPaid=false){
+ const r=state.receivables.find(x=>x.id===id);
+ if(!r||!hasPartyAmount(r)||paymentId&&!r.payments.some(x=>x.id===paymentId))return;
+ if(sheetBusy||!allowLeaveSheet())return;
+ sheet={kind:'receipt',id,drafts:[],query:''};
+ if(add&&(paymentId||remainingCents(r)>0)){
+  const d=makeSheetDraft(paymentId);if(fullyPaid&&!paymentId)d.values.amount=remainingCents(r)/100;sheet.drafts.push(d);
+ }
+ renderSheet();focusSheetDraft();
+}
+function defaultPaymentDate(m){return m===today().slice(0,7)?today():''}
+function makeSheetDraft(recordId=''){
+ const kind=sheet.kind;
+ let v={};
+ if(kind==='material'){
+  const old=ledgerRecords(kind).find(r=>r.id===recordId);
+  v={date:old?.date||today(),item:old?.item||'',qty1:old?materialQuantity(old)??'':'',rate:old?.rate??'',totalBalance:old?.price??'',manualTotal:!!old&&(!isRateRecord(old)||old.manualTotal===true),give:old?.paid??'',notes:old?.notes||''};
+ }else if(kind==='receivables'){
+  const old=ledgerRecords(kind).find(r=>r.id===recordId);
+  v={date:old?.date||today(),partyName:partyPayerName(old),moneyMethod:old?.moneyMethod||'',moneyDetails:old?old.moneyDetails||'':lastPartyUpiId(sheet.key),amount:old?.amount??''};
+ }else if(kind==='receipt'){
+  const r=sheetReceipt(),old=r.payments.find(p=>p.id===recordId);
+  v={date:old?.date||today(),moneyMethod:old?.method??(old?'':r.moneyMethod||''),moneyDetails:old?.details||'',amount:old?.amount??''};
+ }else{
+  const records=sheetSalary(),old=records.find(x=>x.id===recordId),p=person(sheet.id);
+  v={date:old?old.date:today(),base:old?amt(old.base+old.extras):salaryDefault(p,records),payment:old?.amount??0};
+ }
+ return {id:uid(),recordId,values:v};
+}
+function sheetPartyNameCell(d){
+ return sheetCell(input('partyName',d.values.partyName||'','text','maxlength="100" placeholder="Party name" aria-label="Party name (payer)"'),'sheet-contact-cell');
+}
+function rowValues(row){
+ const result={};
+ for(const el of row.querySelectorAll('input[name],select[name],textarea[name]')){
+  result[el.name]=el.matches('[data-number]')?String(ungroup(el.value)):el.matches('[data-date]')?parseDateInput(el.value)||el.value:el.value;
+ }
+ return result;
+}
+function captureSheetDrafts(){
+ if(!sheet||modalContext?.type!=='sheet')return;
+ if((sheet.kind==='material'||sheet.kind==='receivables')&&!sheet.key){const n=$('#sheetAccountName');if(n)sheet.newName=n.value}
+ for(const row of modal.querySelectorAll('.sheet-draft')){
+  const d=sheet.drafts.find(d=>d.id===row.dataset.sheetId);if(d)d.values={...d.values,...rowValues(row)};
+ }
+}
+function draftActions(d){return sheetCell(`<div class="inline sheet-actions">${sheetBtn('sheet-save','Save',sheetDraftId(d),'primary mini')}${sheetBtn('sheet-cancel','Cancel',sheetDraftId(d))}</div>`,'sheet-action-cell')}
+function sheetDraftRow(d){
+ const v=d.values,kind=sheet.kind;
+ let cells='';
+ if(kind==='material'){
+  const old=ledgerRecords(kind).find(r=>r.id===d.recordId),legacy=!!old&&!isRateRecord(old);
+  cells=sheetCell(input('date',v.date,'date','required aria-label="Date"'))+sheetCell(input('item',v.item,'text','maxlength="150" placeholder="Material name (optional)" aria-label="Material"'))+sheetCell(legacy?input('qty1',v.qty1,'number',`min="0" max="${Math.max(MAX_QTY,materialQuantity(old)||0)}" step="any" aria-label="Quantity"`):sheetQty('qty1',v.qty1),'sheet-qty-cell')+sheetCell('×','sheet-multiply')+sheetCell(input('rate',v.rate,'number',`min="0" max="${MAX_CENTS/100}" step="0.01" aria-label="Rate" placeholder="${legacy?'Set rate':'Rate'}"`),'sheet-money-cell')+sheetCell(input('totalBalance',v.totalBalance,'number',`min="0" max="${MAX_CENTS/100}" step="0.01" placeholder="Auto / manual" aria-label="Total balance"`),'sheet-money-cell sheet-total-input')+sheetCell(sheetMoney('give',v.give),'sheet-money-cell')+sheetCell('<output data-sheet-pending>—</output>','sheet-calc')+sheetCell(input('notes',v.notes,'text','placeholder="Optional" aria-label="Notes"'))+draftActions(d);
+ }else if(kind==='receivables'){
+  const old=ledgerRecords(kind).find(r=>r.id===d.recordId);
+  const methods=[['',old&&!old.moneyMethod&&hasPartyAmount(old)?'Not recorded':'Select'],...partyMethods];
+  cells=sheetCell(input('date',v.date,'date',`required aria-label="Date"`))+sheetPartyNameCell(d)+sheetCell(select('moneyMethod',methods,v.moneyMethod),'sheet-method-cell')+sheetCell(input('moneyDetails',v.moneyDetails,'text','placeholder="UPI ID (optional)" aria-label="UPI ID (optional)"'),'sheet-upi-cell')+sheetCell(sheetMoney('amount',v.amount),'sheet-money-cell')+sheetCell('<output data-sheet-party-total>—</output>','sheet-calc')+draftActions(d);
+ }else if(kind==='receipt'){
+  const r=sheetReceipt(),old=r.payments.find(x=>x.id===d.recordId),limit=remainingCents(r)+(old?cents(old.amount):0);
+  cells=sheetCell(input('date',v.date,'date',`required aria-label="Date received"`))+sheetCell(`<b>${esc(partyPayerName(r)||'—')}</b>`,'sheet-person-cell')+sheetCell(select('moneyMethod',[['','Select'],...partyMethods],v.moneyMethod),'sheet-method-cell')+sheetCell(input('moneyDetails',v.moneyDetails,'text','placeholder="Optional details" aria-label="Payment details"'))+sheetCell(input('amount',v.amount,'number',`required min="0.01" max="${limit/100}" step="0.01" aria-label="Received amount"`),'sheet-money-cell')+sheetCell('<output data-sheet-pending>—</output>','sheet-calc')+sheetCell(`<div class="inline sheet-actions">${sheetBtn('sheet-save','Save',sheetDraftId(d),'primary mini')}${sheetBtn('sheet-cancel','Cancel',sheetDraftId(d))}${sheetBtn('sheet-fill-receipt','Fully paid',sheetDraftId(d),'mini settle-button')}</div>`,'sheet-action-cell');
+ }else{
+  const p=person(sheet.id);
+  const dateAttrs='required aria-label="Payment date"';
+  cells=sheetCell(input('date',v.date,'date',dateAttrs))+sheetCell(esc(p.job||'—'))+sheetCell(sheetMoney('base',v.base,true),'sheet-money-cell')+sheetCell(sheetMoney('payment',v.payment,true),'sheet-money-cell')+sheetCell('<output data-sheet-pending>—</output>','sheet-calc')+draftActions(d);
+ }
+ return `<tr class="sheet-draft" data-sheet-id="${esc(d.id)}">${cells}</tr>`;
+}
+function sheetRecordActions(r){
+ const id=`data-id="${r.id}"`,kind=sheet.kind;
+ return `<div class="inline sheet-actions">${sheetBtn('sheet-edit','Edit',id)}${kind==='receivables'&&hasPartyAmount(r)?sheetBtn('receivable-history','Payments',id):''}${sheetBtn(kind==='material'?'delete-material':'delete-receivable','Delete',id,'mini danger')}</div>`;
+}
+function sheetSavedLedgerRow(r,runningBalance){
+ const cells=[sheetCell(dateLabel(r.date),'nowrap')];
+ if(sheet.kind==='material'){
+  cells.push(sheetCell(esc(r.item||'—')),sheetCell(qtyFormat(materialQuantity(r))),sheetCell('×','sheet-multiply'),sheetCell(isRateRecord(r)&&r.rate!==null?money(r.rate):'—'),sheetCell(money(r.price)+(!isRateRecord(r)?'<div class="muted sheet-legacy">Recorded total</div>':r.manualTotal?'<div class="muted sheet-legacy">Manual</div>':''),'sheet-calc'),sheetCell(money(r.paid)),sheetCell(`${materialBalanceText(runningBalance??materialPendingCents(r))}${materialStatus(runningBalance??materialPendingCents(r))}`,'sheet-calc'),sheetCell(esc(r.notes||'—')));
+ }else{
+  cells.push(sheetCell(`<b>${esc(partyPayerName(r)||'—')}</b>${r.notes?'<div class="muted history-notes">'+esc(r.notes)+'</div>':''}`,'sheet-person-cell'),sheetCell(esc(partyMethodLabel(r.moneyMethod)||'—')),sheetCell(esc(r.moneyMethod==='upi'?r.moneyDetails||'—':'—')),sheetCell(hasPartyAmount(r)?money(r.amount):'—'),sheetCell(`<b>${money((runningBalance??partyAmountCents(r))/100)}</b>`,'sheet-calc'));
+ }
+ return `<tr>${cells.join('')}${sheetCell(sheetRecordActions(r),'sheet-action-cell')}</tr>`;
+}
+function sheetSalaryRows(){
+ const p=person(sheet.id),records=sheetSalary(),balances=salaryRunningBalances(records);
+ return salaryChronological(records).reverse().map(r=>{
+  const draft=sheet.drafts.find(d=>d.recordId===r.id);if(draft)return sheetDraftRow(draft);
+  const date=r.date?dateLabel(r.date):sheetBtn('sheet-edit','Set date',`data-id="${esc(r.id)}"`,'mini sheet-set-date')+'<div class="muted sheet-legacy">'+esc(r.legacyMonth||'')+'</div>';
+  const attrs=`data-id="${esc(r.id)}"`;
+  return `<tr>${sheetCell(date,'nowrap')}${sheetCell(esc(p.job||'—'))}${sheetCell(money(amt(r.base+r.extras)))}${sheetCell(money(r.amount),'positive')}${sheetCell(materialBalanceText(balances.get(r.id)),'sheet-calc')}${sheetCell(`<div class="inline sheet-actions">${sheetBtn('sheet-edit','Edit',attrs)}${sheetBtn('sheet-delete-salary','Delete',attrs,'mini danger')}</div>`,'sheet-action-cell')}</tr>`;
+ }).join('');
+}
+function sheetReceiptRows(){
+ const r=sheetReceipt();let paid=0;
+ return [...r.payments].sort(sheetOrder).map(p=>{
+  paid+=cents(p.amount);const d=sheet.drafts.find(x=>x.recordId===p.id);
+  if(d)return sheetDraftRow(d);
+  const due=cents(r.amount)-paid;
+  return `<tr>${sheetCell(dateLabel(p.date),'nowrap')}${sheetCell(`<b>${esc(partyPayerName(r)||'—')}</b>`,'sheet-person-cell')}${sheetCell(esc(partyMethodLabel(p.method)||'—'))}${sheetCell(esc(p.details||'—'))}${sheetCell(money(p.amount),'positive')}${sheetCell(`<b class="${due>0?'negative':'positive'}">${money(due/100)}</b>`,'sheet-calc')}${sheetCell(`<div class="inline sheet-actions">${sheetBtn('sheet-edit','Edit',`data-id="${p.id}"`)}${sheetBtn('delete-receipt','Delete',`data-id="${r.id}" data-doc="${p.id}"`,'mini danger')}</div>`,'sheet-action-cell')}</tr>`;
+ }).reverse().join('');
+}
+function toggleEmployeeTotals(button){
+ if(!sheet||sheet.kind!=='salary')return;
+ sheet.showTotals=!sheet.showTotals;
+ const summary=$('#employeePaymentTotals');if(summary)summary.hidden=!sheet.showTotals;
+ button.textContent=sheet.showTotals?'Hide totals':'Show totals';
+ button.setAttribute('aria-expanded',String(sheet.showTotals));
+}
+
+// Month deletion is scoped to the currently open history, not to a name or search.
+const monthDeleteLabel=m=>{
+ const [y]=m.split('-');
+ return new Intl.DateTimeFormat('en-GB',{month:'long',timeZone:'UTC'}).format(civil(m+'-01'))+', '+y;
+};
+function monthDeleteKey(r,kind){
+ if(civilValid(r.date))return r.date.slice(0,7);
+ // Older salary opening rows may have a month but no recorded day.
+ if(kind==='salary'&&!r.date&&/^\d{4}-(0[1-9]|1[0-2])$/.test(r.legacyMonth||''))return r.legacyMonth;
+ return '';
+}
+function monthDeleteRecords(){
+ if(!sheet)return [];
+ if(sheet.kind==='salary')return person(sheet.id)?sheetSalary():[];
+ if(sheet.kind==='receipt')return sheetReceipt()?.payments||[];
+ return sheet.key?ledgerRecords(sheet.kind).filter(r=>ledgerKey(r)===sheet.key):[];
+}
+function monthDeleteGroups(records=monthDeleteRecords(),kind=sheet.kind){
+ const groups=new Map();
+ for(const r of records){
+  const m=monthDeleteKey(r,kind);if(m)groups.set(m,(groups.get(m)||0)+1);
+ }
+ return [...groups].sort(([a],[b])=>b.localeCompare(a));
+}
+function monthDeleteSelected(records=monthDeleteRecords()){
+ const selected=sheet.deleteMonths||new Set();
+ return records.filter(r=>selected.has(monthDeleteKey(r,sheet.kind)));
+}
+function monthDeletePanel(){
+ if(!sheet.deleteMonthsOpen)return '';
+ const groups=monthDeleteGroups(),selected=sheet.deleteMonths||new Set();
+ if(!groups.length)return '';
+ const count=monthDeleteSelected().length;
+ return `<section id="monthDeletePanel" class="month-delete-panel" aria-label="Delete entries by month"><div class="month-delete-heading"><b>Select months to delete</b><span class="muted">Only this account · all entries in selected months, including those hidden by search</span></div><div class="month-delete-list">${groups.map(([m,n])=>`<label class="month-delete-option"><input type="checkbox" data-delete-month="${esc(m)}" ${selected.has(m)?'checked':''}><span>${esc(monthDeleteLabel(m))}</span><span class="muted">${entryCount(n)}</span></label>`).join('')}</div><div class="month-delete-footer"><span id="monthDeleteCount" role="status">${entryCount(count)} selected</span><div class="inline"><button type="button" class="mini" data-action="month-delete-toggle">Cancel</button><button type="button" class="mini danger month-delete-confirm" data-action="month-delete-confirm" ${count?'':'disabled'}>Delete selected entries</button></div></div></section>`;
+}
+function toggleMonthDelete(){
+ if(sheetBusy||deletionBusy||!sheet||!modal.open||modalContext?.type!=='sheet')return;
+ captureSheetDrafts();
+ sheet.deleteMonthsOpen=!sheet.deleteMonthsOpen;sheet.deleteMonths=new Set();
+ renderSheet();
+ if(sheet.deleteMonthsOpen)$('#monthDeletePanel')?.querySelector('input')?.focus();
+ else modal.querySelector('[data-action="month-delete-toggle"]')?.focus();
+}
+function changeMonthDelete(input){
+ if(sheetBusy||!sheet||!sheet.deleteMonthsOpen||modalContext?.type!=='sheet')return;
+ const m=input.dataset.deleteMonth;
+ if(!monthDeleteGroups().some(([key])=>key===m))return;
+ if(input.checked)sheet.deleteMonths.add(m);else sheet.deleteMonths.delete(m);
+ const count=monthDeleteSelected().length;
+ $('#monthDeleteCount').textContent=entryCount(count)+' selected';
+ const button=modal.querySelector('[data-action="month-delete-confirm"]');if(button)button.disabled=!count;
+}
+async function deleteSelectedMonths(){
+ if(sheetBusy||deletionBusy||!sheet||!modal.open||modalContext?.type!=='sheet'||!sheet.deleteMonthsOpen)return;
+ if(sheet.drafts.length){sheetError('Save or cancel the unsaved rows before deleting months.');return}
+ const records=monthDeleteRecords(),selected=monthDeleteSelected(records);
+ if(!selected.length)return;
+ const kind=sheet.kind,months=[...new Set(selected.map(r=>monthDeleteKey(r,kind)))].sort().reverse(),ids=new Set(selected.map(r=>r.id));
+ // A Party row owns its historical receipts. Do not silently remove receipts
+ // dated outside the selected months when the parent is bulk-deleted.
+ const linked=kind==='receivables'?selected.flatMap(r=>r.payments):[];
+ if(linked.some(p=>!months.includes(monthDeleteKey(p,'receipt')))){
+  sheetError('Some selected Party rows have linked receipts outside the selected months. Review them in Payments before deleting these rows. No entries were deleted.');return;
+ }
+ const label=sheetName(),scope=sheetLabels[kind];
+ const all=selected.length===records.length;
+ const last=all&&(kind==='material'||kind==='receivables')?'\nThis removes the last entry in this '+scope+' account, so it will disappear from this section.':'';
+ const receipts=linked.length?'\nAlso removes '+entryCount(linked.length)+' of linked receipt history within the selected months.':'';
+ if(!confirm(`Permanently delete ${entryCount(selected.length)} from ${label} · ${scope}?\n\n${months.map(monthDeleteLabel).join('\n')}${receipts}${last}\n\nBalances and totals will be recalculated without these entries. This cannot be undone without a backup.`))return;
+ const previous=structuredClone(state);
+ sheetBusy=true;modal.inert=true;
+ try{
+  if(kind==='salary')saveSalaryRows(sheet.id,records.filter(r=>!ids.has(r.id)));
+  else if(kind==='receipt'){const r=sheetReceipt();r.payments=r.payments.filter(p=>!ids.has(p.id))}
+  else{
+   const remaining=ledgerRecords(kind).filter(r=>ledgerKey(r)!==sheet.key||!ids.has(r.id));
+   if(kind==='material')state.purchases=remaining;else state.receivables=remaining;
+  }
+  try{await persist()}catch(err){state=previous;throw err}
+  sheet.deleteMonthsOpen=false;sheet.deleteMonths=new Set();
+  render();
+  if(all&&(kind==='material'||kind==='receivables'))modal.close();else renderSheet();
+  toast(entryCount(selected.length)+' deleted');
+ }catch(err){sheetError('Deletion could not be saved. Original records retained.')}
+ finally{sheetBusy=false;modal.inert=false}
+}
+
+function sheetToolbar(){
+ const kind=sheet.kind,isSalary=kind==='salary',isReceipt=kind==='receipt';
+ const count=isReceipt?sheetReceipt().payments.length:isSalary?sheetSalary().length:sheet.key?(ledgerGroup(kind,sheet.key)?.records.length||0):0;
+ const salary=isSalary?salaryTotals(sheetSalary()):null;
+ const summary=isReceipt?`<div class="sheet-summary"><span>Amount ${money(sheetReceipt().amount)}</span><span>Received <b>${money(receiptCents(sheetReceipt())/100)}</b></span><span>Pending <b class="${remainingCents(sheetReceipt())>0?'negative':'positive'}">${money(remainingCents(sheetReceipt())/100)}</b></span></div>`:isSalary?`<div id="employeePaymentTotals" class="sheet-summary" ${sheet.showTotals?'':'hidden'}><span>Salary ${money(amt(salary.base+salary.extras))}</span><span>Paid <b>${money(salary.paid)}</b></span><span>Pending ${materialBalanceText(cents(salary.pending))}</span></div>`:`<span class="muted">${entryCount(count)}</span>`;
+ const lock=!isSalary&&!isReceipt&&!sheet.key&&sheet.drafts.length>0;
+ const add=sheet.key?.startsWith('u:')||isReceipt&&remainingCents(sheetReceipt())<=0?'':sheetBtn('sheet-add','+ Add row',lock?'disabled title="Save the first person before adding more rows"':'','primary');
+ let tabs='';
+ if(!isSalary&&sheet.key&&!sheet.key.startsWith('u:')&&ledgerGroup(kind==='material'?'receivables':'material',sheet.key)){
+  tabs=`<div class="history-tabs">${['material','receivables'].map(k=>groupButton('ledger-history',k,sheet.key,ledgerTitle(k)+' ('+ledgerGroup(k,sheet.key).records.length+')',k===kind?'history-tab active':'history-tab')).join('')}</div>`;
+ }
+ return `<div class="sheet-toolbar"><div>${summary}${isSalary?`<div class="muted sheet-help">Each row deducts its salary. For a payment only, enter ₹0 for salary.</div>`:lock?'<div class="muted sheet-help">Save the first row, then add more rows for this contact.</div>':''}</div><div class="inline">${isSalary?sheetBtn('toggle-employee-totals',sheet.showTotals?'Hide totals':'Show totals',`aria-controls="employeePaymentTotals" aria-expanded="${!!sheet.showTotals}"`,'mini material-totals-toggle')+sheetBtn('edit-person','Edit employee',`data-id="${sheet.id}"`):''}${isReceipt&&remainingCents(sheetReceipt())>0?sheetBtn('settle-receivable','Fully paid',`data-id="${sheet.id}"`,'mini settle-button'):''}${count&&monthDeleteGroups().length?sheetBtn('month-delete-toggle',sheet.deleteMonthsOpen?'Hide month selection':'Delete by month',`aria-controls="monthDeletePanel" aria-expanded="${!!sheet.deleteMonthsOpen}"`,'mini danger'):''}${add}</div></div>${tabs}`;
+}
+function sheetTableRows(){
+ const drafts=sheet.drafts.filter(d=>!d.recordId).slice().reverse().map(sheetDraftRow).join('');
+ if(sheet.kind==='salary'||sheet.kind==='receipt')return drafts+(sheet.kind==='salary'?sheetSalaryRows():sheetReceiptRows());
+ const records=sheet.key?ledgerRecords(sheet.kind).filter(r=>ledgerKey(r)===sheet.key):[];
+ const balances=sheet.kind==='material'?materialRunningBalances(records):partyRunningTotals(records);
+ const q=sheet.query.toLowerCase();
+ return drafts+newestFirst(records).filter(r=>sheet.drafts.some(d=>d.recordId===r.id)||!q||ledgerMatches(sheet.kind,r,q)||r.date.includes(q)||dateLabel(r.date).includes(q)).map(r=>{const d=sheet.drafts.find(d=>d.recordId===r.id);return d?sheetDraftRow(d):sheetSavedLedgerRow(r,balances?.get(r.id))}).join('');
+}
+function renderSheet(){
+ if(!sheet)return;
+ const kind=sheet.kind,title=sheet.key||kind==='salary'||kind==='receipt'?sheetName():kind==='receivables'?'New party account':'New material account',scroll=modalContext?.type==='sheet'?$('#sheetScroll'):null,scrollLeft=scroll?.scrollLeft||0,scrollTop=scroll?.scrollTop||0;
+ const accountInput=(kind==='material'||kind==='receivables')&&!sheet.key?`<div class="account-name-editor"><label for="sheetAccountName">Account name</label><input id="sheetAccountName" type="text" maxlength="100" required value="${esc(sheet.newName||'')}" placeholder="Enter name" aria-label="Account name"></div>`:'';
+ const body=`<div class="sheet-content"><div class="account-section-label">${sheetLabels[kind]}</div>${accountInput}${sheetToolbar()}${monthDeletePanel()}${kind!=='salary'&&sheet.key?`<input class="history-search" id="sheetSearch" value="${esc(sheet.query)}" placeholder="Search transactions" aria-label="Search transactions">`:''}<div class="sheet-scroll" id="sheetScroll"><table class="records entry-sheet sheet-${kind}"><thead><tr>${sheetHeaders[kind].map(h=>h==='×'?'<th scope="col" class="sheet-multiply" aria-label="Multiply">×</th>':`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody id="sheetRows">${sheetTableRows()||`<tr><td colspan="${sheetHeaders[kind].length}" class="sheet-empty">No entries yet. Click + Add row.</td></tr>`}</tbody></table></div><div id="sheetError" class="sheet-error" role="alert" hidden></div></div>`;
+ show(esc(title),body,null,'',{wide:true,back:kind==='receipt'?()=>openLedgerSheet('receivables',ledgerKey(sheetReceipt())):null,context:{type:'sheet',kind,key:sheet.key,id:sheet.id,m:sheet.m}});
+ modal.classList.add('sheet-dialog');const sc=$('#sheetScroll');if(sc){sc.scrollLeft=scrollLeft;sc.scrollTop=scrollTop}
+ for(const row of modal.querySelectorAll('.sheet-draft'))updateSheetRow(row);
+}
+function focusSheetDraft(id){
+ const rows=[...modal.querySelectorAll('.sheet-draft')],row=id?rows.find(r=>r.dataset.sheetId===id):rows[0];
+ if(row){row.scrollIntoView({block:'nearest',inline:'nearest'});row.querySelector('input:not([disabled]):not([readonly]),select:not([disabled])')?.focus({preventScroll:true})}
+}
+function updateSheetRow(row,changedField=''){
+ if(!sheet||!row)return;
+ const d=sheet.drafts.find(d=>d.id===row.dataset.sheetId);if(!d)return;
+ const get=n=>row.querySelector('[name="'+n+'"]'),val=n=>get(n)?.value??'';
+ let due=null;
+ if(sheet.kind==='material'){
+  const total=syncMaterialDraftTotal(row,d,changedField),give=val('give')===''?0:numericValue(val('give'));
+  if(total!==null&&validCash(total)&&validCash(give)&&parseDateInput(val('date')))due=materialDraftBalance(d,parseDateInput(val('date')),cents(give)-cents(total));
+ }else if(sheet.kind==='receivables'){
+  const method=get('moneyMethod'),upi=get('moneyDetails'),a=get('amount'),old=ledgerRecords(sheet.kind).find(x=>x.id===d.recordId);
+  const isUpi=method.value==='upi',hasMethod=!!method.value||!!old&&!old.moneyMethod&&hasPartyAmount(old);
+  method.required=!(old&&!old.moneyMethod&&hasPartyAmount(old));upi.disabled=!isUpi;upi.required=false;upi.setCustomValidity('');
+  a.disabled=!hasMethod;a.required=hasMethod&&!(isUpi&&isLegacyUpiReference(old)&&upi.value.trim());
+  const amount=numericValue(a.value),date=parseDateInput(val('date'));
+  const total=hasMethod&&date&&a.value!==''&&validCash(amount)?partyDraftTotal(d,date,amount):hasMethod&&date&&isUpi&&isLegacyUpiReference(old)&&upi.value.trim()?partyDraftTotal(d,date,0):null;
+  const out=row.querySelector('[data-sheet-party-total]');if(out){out.textContent=total===null?'—':money(total/100);out.className=total===null?'muted':'party-total'}
+  return;
+ }else if(sheet.kind==='receipt'){
+  const r=sheetReceipt(),old=r.payments.find(x=>x.id===d.recordId),method=get('moneyMethod'),details=get('moneyDetails'),a=get('amount');
+  method.required=!old||!!old.method;details.disabled=!method.value;
+  const limit=remainingCents(r)+(old?cents(old.amount):0);a.setAttribute('max',String(limit/100));
+  const amount=val('amount')===''?0:numericValue(val('amount'));if(validCash(amount))due=limit-cents(amount);
+ }else{
+  const records=sheetSalary(),salary=numericValue(val('base')),payment=val('payment')===''?0:numericValue(val('payment')),date=parseDateInput(val('date'));
+  if(date&&validCash(salary)&&validCash(payment))due=salaryPriorBalance(records,d.recordId,date)+cents(payment)-cents(salary);
+ }
+ const out=row.querySelector('[data-sheet-pending]');if(out){out.textContent=due===null?'—':(sheet.kind==='material'||sheet.kind==='salary')?signedMaterialMoney(due/100):money(due/100);out.className=due===null?'muted':(sheet.kind==='material'||sheet.kind==='salary')?materialBalanceClass(due):due>0?'negative':'positive'}
+}
+function addSheetRow(){
+ if(!sheet||sheetBusy||!sheet.key&&sheet.kind!=='salary'&&sheet.kind!=='receipt'&&sheet.drafts.length||sheet.kind==='receipt'&&remainingCents(sheetReceipt())<=0)return;
+ captureSheetDrafts();const d=makeSheetDraft();sheet.drafts.push(d);renderSheet();focusSheetDraft(d.id);
+}
+function editSheetRow(id){
+ if(!sheet||sheetBusy)return;
+ if(sheet.drafts.some(d=>d.recordId===id)){focusSheetDraft(sheet.drafts.find(d=>d.recordId===id).id);return}
+ captureSheetDrafts();const d=makeSheetDraft(id);sheet.drafts.push(d);renderSheet();focusSheetDraft(d.id);
+}
+function cancelSheetRow(id){
+ if(!sheet||sheetBusy)return;
+ captureSheetDrafts();sheet.drafts=sheet.drafts.filter(d=>d.id!==id);
+ if(sheet.kind!=='salary'&&sheet.kind!=='receipt'&&!sheet.key&&!sheet.drafts.length){modal.close();return}
+ renderSheet();
+}
+function readSheetRecord(kind,d,values,key){
+ const old=ledgerRecords(kind).find(x=>x.id===d.recordId),f={get:k=>values[k]??null};
+ const date=parseDateInput(values.date);
+ if(!civilValid(date))throw Error('Enter a valid date.');
+ const identity=readLockedIdentity(kind,old,key,sheet.newName);
+ const next={id:old?.id||uid(),...identity,date,notes:kind==='receivables'?(old?.notes||''):String(values.notes||'')};
+ if(kind==='material'){
+  const item=String(values.item||'').trim(),amounts=materialEntryAmounts(values,old);
+  if(!item&&!amounts.price&&!amounts.paid)throw Error('Enter a material name or an amount.');
+  Object.assign(next,{item,...amounts});
+ }else{
+  Object.assign(next,readPartyRecordMoney(f,old),{partyName:String(values.partyName||'').trim(),payments:old?[...old.payments]:[]});
+  validateReceivables([next],new Set(state.people.map(p=>p.id)));
+ }
+ return next;
+}
+function readSalaryRow(d,v){
+ const rows=sheetSalary(),old=rows.find(r=>r.id===d.recordId),salary=balancePaise(v.base)/100,amount=balancePaise(v.payment)/100,date=parseDateInput(v.date);
+ if(!date)throw Error('Enter a valid date in DD/MM/YYYY format.');
+ if(![salary,amount].every(validCash))throw Error('Enter valid non-negative amounts.');
+ if(!salary&&!amount&&!old)throw Error('Enter a salary or payment amount.');
+ const next={...(old||{id:uid()}),date,...salaryAmountsFromTotal(salary,old),amount};
+ return old?rows.map(x=>x.id===old.id?next:x):[...rows,next];
+}
+function readReceiptRow(d,v){
+ const r=sheetReceipt(),old=r.payments.find(x=>x.id===d.recordId),limit=remainingCents(r)+(old?cents(old.amount):0);
+ const amount=balancePaise(v.amount)/100,date=parseDateInput(v.date);
+ if(!validCash(amount)||amount<=0||cents(amount)>limit||!civilValid(date))throw Error('Enter a valid date and payment within the remaining balance.');
+ const info=readPartyMoney({get:k=>v[k]??null},!old||!!old.method);
+ return {id:old?.id||uid(),amount,date,...info};
+}
+function fillReceiptSheet(id){
+ if(!sheet||sheet.kind!=='receipt')return;
+ const d=sheet.drafts.find(x=>x.id===id),row=[...modal.querySelectorAll('.sheet-draft')].find(x=>x.dataset.sheetId===id);
+ if(!d||!row)return;
+ const r=sheetReceipt(),old=r.payments.find(x=>x.id===d.recordId),limit=remainingCents(r)+(old?cents(old.amount):0);
+ setNumberField(row.querySelector('[name="amount"]'),limit/100);updateSheetRow(row);
+}
+function sheetError(message){const el=$('#sheetError');if(el){el.textContent=message;el.hidden=false}toast(message)}
+async function saveSheetRow(id,e){
+ if(sheetBusy||e.detail<=0||!sheet)return;
+ const row=[...modal.querySelectorAll('.sheet-draft')].find(r=>r.dataset.sheetId===id),d=sheet.drafts.find(x=>x.id===id);
+ if(!row||!d)return;
+ if((sheet.kind==='material'||sheet.kind==='receivables')&&!sheet.key){const n=$('#sheetAccountName');if(n&&!n.reportValidity())return}
+ updateSheetRow(row);
+ for(const el of row.querySelectorAll('[data-number]'))validateNumberField(el);
+ for(const el of row.querySelectorAll('[data-date]'))validateDateField(el,true);
+ for(const el of row.querySelectorAll('input,select,textarea'))if(!el.disabled&&!el.reportValidity())return;
+ captureSheetDrafts();const before=structuredClone(state),kind=sheet.kind,previousKey=sheet.key;
+ sheetBusy=true;modal.inert=true;
+ try{
+  if(kind==='salary'){
+   const next=readSalaryRow(d,d.values);
+   saveSalaryRows(sheet.id,next);
+  }else if(kind==='receipt'){
+   const r=sheetReceipt(),next=readReceiptRow(d,d.values),old=r.payments.find(x=>x.id===d.recordId);
+   if(old)Object.assign(old,next);else r.payments.push(next);
+  }else{
+   const next=readSheetRecord(kind,d,d.values,sheet.key),list=ledgerRecords(kind),old=list.find(x=>x.id===d.recordId);
+   if(old&&ledgerKey(next)!==sheet.key&&ledgerGroup(kind,sheet.key)?.records.length===1&&sheet.drafts.length>1)throw Error('Save or cancel the other rows before moving the last saved entry to another person.');
+   if(old)Object.assign(old,next);else list.push(next);
+   if(!sheet.key)sheet.key=ledgerKey(next);
+  }
+  try{await persist()}catch(err){state=before;sheet.key=previousKey;throw err}
+  sheet.drafts=sheet.drafts.filter(x=>x.id!==id);render();if(kind!=='salary'&&sheet.key&&!ledgerGroup(kind,sheet.key)&&!contactSet(sheet.key)&&!sheet.key.startsWith('e:')&&!sheet.drafts.length){modal.close();toast('Row saved');return}renderSheet();toast('Row saved');
+ }catch(err){sheetError(err.message||'Could not save row')}
+ finally{sheetBusy=false;modal.inert=false}
+}
+async function deleteSalaryRow(id){
+ if(sheetBusy||!sheet||sheet.kind!=='salary')return;
+ const records=sheetSalary(),old=records.find(x=>x.id===id);
+ if(!old)return;
+ if(!confirm('Delete this salary and payment row? The running balance will be recalculated.'))return;
+ captureSheetDrafts();
+ const before=structuredClone(state);sheetBusy=true;modal.inert=true;
+ try{
+  saveSalaryRows(sheet.id,records.filter(x=>x.id!==id));
+  try{await persist()}catch(err){state=before;throw err}
+  sheet.drafts=sheet.drafts.filter(d=>d.recordId!==id);render();renderSheet();toast('Payment deleted');
+ }catch(err){sheetError(err.message||'Could not delete payment')}
+ finally{sheetBusy=false;modal.inert=false}
+}
+
+modal.addEventListener('cancel',e=>{if(sheetBusy||!allowLeaveSheet())e.preventDefault()});
+document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.disabled)return;if(b.dataset.nav){navigate(b.dataset.nav);return}let {action,id,value,month:m,doc}=b.dataset;if(!action)return;let p=person(id);switch(action){case 'open-date-picker':openDatePicker(b);break;case 'save-form':saveFormByClick(b,e);break;case 'close':if(!sheetBusy&&allowLeaveSheet())modal.close();break;case 'salary-sheet':openSalarySheet(id);break;case 'sheet-add':addSheetRow();break;case 'sheet-edit':editSheetRow(id);break;case 'sheet-save':saveSheetRow(b.dataset.sheetId,e);break;case 'sheet-fill-receipt':fillReceiptSheet(b.dataset.sheetId);break;case 'sheet-cancel':cancelSheetRow(b.dataset.sheetId);break;case 'sheet-delete-salary':deleteSalaryRow(id);break;case 'month-delete-toggle':toggleMonthDelete();break;case 'month-delete-confirm':deleteSelectedMonths();break;case 'back-modal':if(modalBack)modalBack();else modal.close();break;case 'employee-history':employeeHistory(id);break;case 'ledger-history':showLedgerHistory(b.dataset.kind,b.dataset.key);break;case 'new-ledger':openLedgerSheet(b.dataset.kind,'',true);break;case 'continue-ledger':openLedgerSheet(b.dataset.kind,b.dataset.key,true);break;case 'export':backup();break;case 'restore':$('#restoreFile').click();break;case 'persistent':(async()=>{try{let ok=await navigator.storage?.persist?.();toast(ok?'Persistent storage granted':'Browser did not grant persistent storage. Keep backups.')}catch{toast('Persistent storage not available')}})();break;case 'add-person':editPerson();break;case 'edit-person':if(allowLeaveSheet())editPerson(id);break;case 'fill-employee-paid':fillEmployeePaid($('#editForm'));break;case 'employee-delete-menu':employeeDeleteMenu(id);break;case 'delete-person':deleteEmployee(id);break;case 'delete-person-detail':deletePersonDetail(id,value);break;case 'rename-employee':{const e=$('#employeeNameEditor');if(e){e.hidden=false;e.querySelector('input')?.focus()}break;}case 'archive':if(p.archived){p.archived=false;delete p.archivedDate;modal.close();changed()}else if(confirm(`Archive ${p.name}? Existing records are retained.`)){p.archived=true;p.archivedDate=today();modal.close();changed()}break;case 'toggle-material-totals':toggleMaterialTotals(b);break;case 'toggle-employee-totals':toggleEmployeeTotals(b);break;case 'add-material':chooseLedgerEntry('material');break;case 'edit-material':openLedgerSheet('material','',false,id);break;case 'delete-material':deleteMaterial(id);break;case 'add-receivable':chooseLedgerEntry('receivables');break;case 'edit-receivable':openLedgerSheet('receivables','',false,id);break;case 'receive-payment':editReceipt(id);break;case 'settle-receivable':settleReceivable(id);break;case 'fill-receipt-balance':{const f=$('#editForm');setNumberField(f.elements.amount,value);f.elements.amount.dispatchEvent(new Event('input',{bubbles:true}));break}case 'receivable-history':showReceipts(id);break;case 'edit-receipt':editReceipt(id,doc);break;case 'delete-receipt':removeReceipt(id,doc);break;case 'delete-receivable':removeReceivable(id);break;case 'documents':documents(id);break;case 'download-doc':{let d=p.docs.find(x=>x.id===doc);if(d){let bytes=Uint8Array.from(atob(d.data.split(',')[1]),c=>c.charCodeAt(0));download(new Blob([bytes],{type:'application/octet-stream'}),d.name)}break}case 'delete-doc':if(p&&p.docs.some(x=>x.id===doc)&&confirm('Delete this attachment?')){commitDeletion(()=>{p.docs=p.docs.filter(x=>x.id!==doc)},()=>documents(id))}break;}});
+document.addEventListener('change',async e=>{let t=e.target;if(t.matches?.('[data-delete-month]')){changeMonthDelete(t);return}const draft=t.closest?.('.sheet-draft');if(draft){updateSheetRow(draft,t.name);return}if(t.id==='month'){if(!t.value||!t.validity.valid||t.value>today().slice(0,7)){t.value=month;toast('Choose a valid month no later than the current month (IST).');return}month=t.value;render()}if(t.id==='restoreFile'&&t.files[0]){await restore(t.files[0]);t.value=''}if(t.id==='docUpload'){let p=person(t.dataset.id);try{for(let f of t.files){if(f.size>10*1024*1024){toast(`${f.name} is over 10 MB`);continue}let data=await new Promise((resolve,reject)=>{let reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)});p.docs.push({id:uid(),name:f.name,size:f.size,data})}changed();documents(p.id)}catch{toast('Could not attach file')}}});
+document.addEventListener('input',e=>{let t=e.target;const draft=t.closest?.('.sheet-draft');if(draft){updateSheetRow(draft,t.name);return}if(t.id==='sheetSearch'&&sheet&&modalContext?.type==='sheet'){const caret=t.selectionStart;captureSheetDrafts();sheet.query=t.value;renderSheet();const next=$('#sheetSearch');next.focus();next.setSelectionRange(caret,caret);return}if(t.form?.querySelector('[data-opening-result]')){if(balanceKeys.includes(t.name)){syncOpeningBalance(t.form,t.name);return}}if(t.dataset.noteId){let p=person(t.dataset.noteId);if(p){p.notes=t.value;resizeNote(t);persist().catch(()=>{})}return}if(t.id==='historySearch'&&modalContext?.type==='ledger'){
  const {kind,key}=modalContext,q=t.value.trim().toLowerCase();
- const list=ledgerRecords(kind).filter(r=>ledgerKey(r)===key&&(ledgerMatches(kind,r,q)||r.date.includes(q)||dateLabel(r.date).includes(q))).sort(recordDateOrder);
+ const list=newestFirst(ledgerRecords(kind).filter(r=>ledgerKey(r)===key&&(ledgerMatches(kind,r,q)||r.date.includes(q)||dateLabel(r.date).includes(q))));
  const tbody=$('#modal .history-table tbody');
- if(tbody)tbody.innerHTML=list.length?(kind==='material'?materialHistoryRows(list):partyHistoryRows(list)):'<tr><td colspan="'+(kind==='material'?7:6)+'" class="muted">No matching transactions.</td></tr>';
+ if(tbody)tbody.innerHTML=list.length?(kind==='material'?materialHistoryRows(list):partyHistoryRows(list)):'<tr><td colspan="'+7+'" class="muted">No matching transactions.</td></tr>';
  return
- }if(t.id==='groupPickerSearch'&&modalContext?.type==='picker'){const kind=modalContext.kind,q=t.value.toLowerCase();$('#groupPickerList').innerHTML=groupPickerRows(kind,contactSets().filter(g=>!g.key.startsWith('u:')&&(g.name+' '+g.detail).toLowerCase().includes(q)));return}if(e.target.id==='search'){let caret=e.target.selectionStart;search=e.target.value;render();let n=$('#search');n.focus();n.setSelectionRange(caret,caret)}});
+ }if(t.id==='groupPickerSearch'&&modalContext?.type==='picker'){const kind=modalContext.kind,q=t.value.toLowerCase();$('#groupPickerList').innerHTML=groupPickerRows(kind,continuableGroups(kind).filter(g=>(g.name+' '+g.detail).toLowerCase().includes(q)));return}if(e.target.id==='search'){let caret=e.target.selectionStart;search=e.target.value;render();let n=$('#search');n.focus();n.setSelectionRange(caret,caret)}});
 function resizeNote(t){t.style.height='auto';t.style.height=Math.max(100,t.scrollHeight+2)+'px'}
 document.addEventListener('focusin',e=>{if(e.target.matches('.employee-note'))resizeNote(e.target)});
 document.addEventListener('focusout',e=>{if(e.target.matches('.employee-note'))e.target.style.height=''});
-function refreshIndiaDate(){let now=today();if(now===lastIndiaDay||!started||!db||modal.open||document.activeElement?.matches('input,textarea,select'))return;let previous=lastIndiaDay;lastIndiaDay=now;if(month===previous.slice(0,7))month=now.slice(0,7);render()}
+function refreshIndiaDate(){let now=today();if(now===lastIndiaDay||!db||modal.open||document.activeElement?.matches('input,textarea,select'))return;let previous=lastIndiaDay;lastIndiaDay=now;if(month===previous.slice(0,7))month=now.slice(0,7);render()}
 setInterval(refreshIndiaDate,15000);window.addEventListener('focus',refreshIndiaDate);document.addEventListener('visibilitychange',()=>{if(!document.hidden)refreshIndiaDate()});
-$('#settings').addEventListener('click',()=>{if(started)settings()});window.addEventListener('hashchange',()=>{if(!started)return;let r=location.hash.slice(1);if(r==='salary')r='employees';if(r==='party')r='receivables';if(r==='analytics'){history.replaceState(null,'','#dashboard');r='dashboard'}if(views[r]&&r!==route){route=r;selectedPerson=null;search='';render()}});
-// Online sign-in is required at startup. Once open, edits remain available offline.
-$('#cloudLogin').addEventListener('submit',async e=>{
- e.preventDefault();const form=e.currentTarget,button=form.querySelector('button');button.disabled=true;$('#loginError').textContent='Signing in…';
- try{
-  await SorterCloud.login(form.elements.email.value.trim(),form.elements.password.value);form.elements.password.value='';
-  db=await openDB();const local=await read();let remote,fetchFailed=false;
-  try{remote=await SorterCloud.load()}catch(err){fetchFailed=true;if(!local)throw err}
-  if(local){state=validate(local.data);revision=local.revision;dirty=!!local.dirty;
-   if(!fetchFailed){if(dirty&&(remote?.revision??null)!==revision){cloudBlocked=true}
-    else if(!dirty){if(remote){state=validate(remote.data);revision=remote.revision}else if(revision!==null){cloudBlocked=true;dirty=true}}
-   }
-  }else if(remote){state=validate(remote.data);revision=remote.revision}
-  else{state=fresh();revision=null;dirty=false}
-  await queueLocal({data:structuredClone(state),revision,dirty});
-  let r=location.hash.slice(1);if(r==='salary')r='employees';if(r==='party')r='receivables';route=views[r]?r:'dashboard';started=true;render();$('#cloudGate').hidden=true;
-  cloudStatus(cloudBlocked?'⚠ Cloud conflict — local data retained':fetchFailed?'✓ Local workspace · cloud unavailable':dirty?'✓ Local workspace · waiting for sync':'✓ Local workspace ready');
-  if(dirty&&!cloudBlocked)scheduleSync();
-  if('serviceWorker' in navigator&&location.protocol!=='file:')navigator.serviceWorker.register('./sw.js').catch(()=>{});
- }catch(err){$('#loginError').textContent=err.message||'Sign-in failed';if(db){db.close();db=null}state=fresh();revision=null;dirty=false;cloudBlocked=false;started=false}
- finally{button.disabled=false}
-});
+$('#settings').addEventListener('click',settings);window.addEventListener('hashchange',()=>{let r=location.hash.slice(1);if(r==='salary')r='employees';if(r==='party')r='receivables';if(r==='analytics'){history.replaceState(null,'','#dashboard');r='dashboard'}if(views[r]&&r!==route){route=r;selectedPerson=null;search='';render()}});
+(async()=>{try{db=await openDB();state=(await read())||fresh();if(state.receivables===undefined)state.receivables=[];let r=location.hash.slice(1);if(r==='salary'){r='employees';history.replaceState(null,'','#employees')}if(r==='party'){r='receivables';history.replaceState(null,'','#receivables')}if(r==='analytics'){r='dashboard';history.replaceState(null,'','#dashboard')}route=views[r]?r:'dashboard';render();$('#saveStatus').textContent='✓ Local database ready';if('serviceWorker' in navigator)navigator.serviceWorker.register('./sw.js').then(()=>navigator.serviceWorker.ready).then(r=>r.active?.postMessage('warm-fonts')).catch(()=>{});}catch(e){app.innerHTML='<div class="empty"><h2>Local storage unavailable</h2><p>Open Sorter on a local web server or HTTPS in Chrome or Edge, with site storage enabled.</p></div>';$('#saveStatus').textContent='Storage unavailable';console.error(e)}})();

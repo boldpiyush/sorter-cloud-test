@@ -1,0 +1,28 @@
+CLOUD SECURITY CHECK — run before any real client records are published
+The earlier prototype used public.sorter_workspaces(owner_id, data, revision).
+Do not create/replace tables or delete policies blindly; existing data may be present.
+
+In Supabase SQL Editor, these READ-ONLY queries inspect the existing setup:
+
+SELECT n.nspname AS schema_name, c.relname AS table_name, c.relrowsecurity AS rls_enabled
+FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+WHERE n.nspname='public' AND c.relname='sorter_workspaces';
+
+SELECT policyname,roles,cmd,qual,with_check
+FROM pg_policies WHERE schemaname='public' AND tablename='sorter_workspaces';
+
+SELECT grantee,privilege_type FROM information_schema.role_table_grants
+WHERE table_schema='public' AND table_name='sorter_workspaces'
+AND grantee IN ('anon','authenticated') ORDER BY grantee,privilege_type;
+
+Check RLS is enabled; unauthenticated access must be denied. Authenticated SELECT
+must be restricted to owner_id = auth.uid(); INSERT with check must enforce the
+same ownership, and UPDATE must check current AND new ownership. Review any broad
+permissive policies (a broad policy can defeat an otherwise restrictive one).
+Do not expose a service-role or secret key in any browser files. The provided
+cloud.js uses the existing public publishable key only. Public keys are not a
+substitute for authorization. Verify with two separate fictional Auth accounts.
+A same-account phone has the owner's underlying API privileges although the
+mobile UI is view only. No SQL for a separate viewer role is shipped in this release.
+
+Reference: https://supabase.com/docs/guides/database/postgres/row-level-security

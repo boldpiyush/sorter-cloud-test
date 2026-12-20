@@ -141,10 +141,155 @@ dialog.wide-history{max-width:min(1220px,calc(100vw - 32px));width:100%;max-heig
 @media(max-width:600px){dialog.wide-history{max-width:calc(100vw - 16px)}.history-table .tablewrap{max-height:56vh}.ledger-choice{align-items:flex-start;flex-direction:column}.history-top .primary{padding:9px 12px}.modal-heading{gap:8px}.modal-heading h2{font-size:20px}}
 .history-search{width:min(100%,420px);display:block;margin-bottom:12px}
 
-/* Cloud login and sync */
-.cloud-gate{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:20px;background:radial-gradient(ellipse at 90% 14%,#c5b2f4,transparent 60%),#efeff0}
-.cloud-gate[hidden]{display:none}
-.cloud-login{background:white;width:min(100%,440px);padding:36px;display:grid;gap:16px;box-shadow:0 16px 48px #392b6415}
-.cloud-login h1{font-size:28px;margin:10px 0 0;letter-spacing:-1px}.cloud-login p{margin:0;color:var(--muted);line-height:1.5}
-.cloud-login label{display:grid;gap:8px;font-size:14px;font-weight:600}.cloud-login input{width:100%;padding:13px;border:1px solid var(--line);background:#faf9fc}.cloud-login button{padding:14px}.cloud-login a{color:var(--purple);font-size:14px}#loginError{color:var(--red);overflow-wrap:anywhere;font-size:13px}
-.cloud-account{overflow-wrap:anywhere}.cloud-controls{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+/* V20 spreadsheet entry. Large tables stay one row wide and scroll horizontally. */
+dialog.sheet-dialog{max-width:min(1600px,calc(100vw - 32px));width:100%;max-height:94vh}
+.sheet-dialog .modalhead{position:sticky;top:0;z-index:3;background:#fff;padding:18px 24px}
+.sheet-dialog .modalbody{padding:18px 24px 24px}
+.sheet-dialog .modalfoot{padding:0 24px 22px}
+.sheet-toolbar{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px;flex-wrap:wrap}
+.sheet-summary{display:flex;align-items:center;gap:20px;flex-wrap:wrap;font-size:14px;font-variant-numeric:tabular-nums}
+.sheet-summary span{white-space:nowrap}
+.sheet-help{font-size:12px;margin-top:6px}
+.sheet-scroll{width:100%;max-height:58vh;overflow:auto;border:1px solid var(--line);overscroll-behavior:contain}
+.entry-sheet{table-layout:auto;border-collapse:separate;border-spacing:0;width:100%;min-width:1050px;font-size:14px}
+.entry-sheet th{position:sticky;top:0;z-index:1;background:#f3effa;color:#625b70;padding:10px 9px;font-weight:650;font-size:13px;white-space:nowrap;border-bottom:1px solid #dfd6f1;border-right:1px solid #e7e0f0}
+.entry-sheet td{padding:8px 9px;border-right:1px solid var(--line);border-bottom:1px solid var(--line);font-size:13px;vertical-align:middle;min-width:90px;overflow-wrap:anywhere}
+.entry-sheet td:last-child,.entry-sheet th:last-child{border-right:0}
+.entry-sheet tbody tr:nth-child(even):not(.sheet-draft){background:#fcfbfe}
+.entry-sheet .sheet-person-cell{min-width:130px;max-width:190px}
+.entry-sheet .sheet-contact-cell{min-width:165px;max-width:220px}
+.entry-sheet .sheet-contact-cell label{font-size:11px;display:block}
+.entry-sheet .sheet-contact-cell label[hidden]{display:none}
+.entry-sheet .sheet-contact-cell label+label{margin-top:6px}
+.entry-sheet .sheet-contact-cell select,.entry-sheet .sheet-contact-cell input{display:block;width:100%;margin-top:3px}
+.entry-sheet .sheet-money-cell{min-width:110px}
+.entry-sheet .sheet-qty-cell{min-width:80px}
+.entry-sheet .sheet-calc{background:#f8f6fc;font-variant-numeric:tabular-nums;white-space:nowrap;min-width:100px}
+.entry-sheet .sheet-upi-cell{min-width:145px}
+.entry-sheet .sheet-method-cell{min-width:100px}
+.entry-sheet .sheet-action-cell{min-width:135px}
+.entry-sheet .sheet-actions{display:flex;gap:5px;flex-wrap:wrap}
+.entry-sheet .sheet-actions button{white-space:nowrap;font-size:12px;padding:6px 9px}
+.entry-sheet .sheet-draft,.entry-sheet .profile-draft{background:#f3edff}
+.entry-sheet .sheet-draft td,.entry-sheet .profile-draft td{padding:5px 6px}
+.entry-sheet input:not([type=file]),.entry-sheet select,.entry-sheet textarea{display:block;max-width:100%;width:100%;font-size:13px;border:1px solid #d9c9f9;padding:9px 8px;background:white;color:var(--ink);border-radius:0;min-width:0}
+.entry-sheet input[type=date]{min-width:124px}
+.entry-sheet input:disabled,.entry-sheet select:disabled{background:#eeecf2;color:#9890a4;border-color:transparent}
+.entry-sheet input[readonly]{background:#f8f6fc}
+.entry-sheet input:focus,.entry-sheet select:focus,.entry-sheet textarea:focus{border-color:var(--purple);outline:2px solid #cbb6f7;outline-offset:-1px}
+.entry-sheet .sheet-draft output{font-weight:650}
+.entry-sheet .sheet-empty{text-align:center;padding:32px 12px;color:var(--muted)}
+.entry-sheet .receivable-status{font-size:10px;margin-top:4px;padding:3px 5px}
+.sheet-material{min-width:1390px}
+.sheet-receivables{min-width:1200px}
+.sheet-salary{min-width:1060px}
+.sheet-error{color:var(--red);font-size:13px;margin-top:10px;padding:10px 12px;background:#fff0ed}
+.sheet-error[hidden]{display:none}
+.employee-profile-sheet{min-width:1230px}
+.employee-profile-sheet td{min-width:125px}
+.employee-profile-sheet td:first-child,.employee-profile-sheet td:nth-child(2){min-width:155px}
+.employee-profile-sheet td:last-child{min-width:220px}
+.employee-profile-sheet .employee-edit-photo{display:block}
+.employee-profile-sheet .employee-photo-fields{margin-top:4px}
+.employee-profile-sheet label{font-size:12px}
+.employee-profile-sheet input[type=file]{max-width:205px;font-size:11px}
+.employee-profile-sheet textarea{min-height:34px;height:44px;resize:vertical}
+.sheet-profile-status{margin-top:14px;display:flex;gap:12px;align-items:center;justify-content:flex-end}
+.employee-actions{flex-wrap:wrap}
+@media(max-width:600px){dialog.sheet-dialog{max-width:calc(100vw - 12px)}.sheet-dialog .modalhead,.sheet-dialog .modalbody{padding:14px 12px}.sheet-dialog .modalfoot{padding:0 12px 14px}.sheet-scroll{max-height:56vh}.sheet-summary{gap:9px;font-size:12px}.sheet-toolbar{gap:10px}.sheet-toolbar .primary{padding:9px 12px}.sheet-dialog .modalhead h2{font-size:19px}}
+.sheet-receipt{min-width:970px}
+.entry-sheet .sheet-contact-fields{display:flex;align-items:center;gap:5px}
+.entry-sheet .sheet-contact-fields label{flex:1;min-width:112px;font-size:0}
+.entry-sheet .sheet-contact-fields label+label{margin:0}
+.entry-sheet .sheet-contact-fields select,.entry-sheet .sheet-contact-fields input{margin-top:0}
+.entry-sheet .sheet-contact-cell{min-width:242px;max-width:300px}
+
+/* V21: person/account title above, date-first sheets, no photo fields. */
+.top #settings{border-radius:0;display:grid;place-items:center;align-self:center}
+.top #settings svg{width:26px;height:26px;display:block}
+.sheet-dialog .modalhead h2{font-size:clamp(25px,3vw,37px);line-height:1.2;font-weight:700;letter-spacing:-.045em;max-width:100%;overflow-wrap:anywhere}
+.account-section-label{color:var(--muted);font-size:13px;font-weight:600;margin:0 0 16px}
+.account-name-editor{max-width:380px;margin:0 0 16px}
+.account-name-editor[hidden]{display:none}
+.account-name-editor label{display:block;font-size:13px;font-weight:600;color:var(--muted);margin:0 0 5px}
+.account-name-editor input{display:block;width:100%;border:1px solid #d9c9f9;background:#fcfaff;padding:11px 12px;font-size:18px;font-weight:650;border-radius:0}
+.account-name-editor input:focus{outline:2px solid #cbb6f7;outline-offset:-1px;border-color:var(--purple)}
+.sheet-material{min-width:1060px}
+.sheet-salary{min-width:890px}
+.sheet-receivables{min-width:1130px}
+.sheet-receipt{min-width:920px}
+.employee-profile-sheet{min-width:900px}
+.employee-profile-sheet td:first-child{min-width:140px}
+.employee-profile-sheet td:last-child{min-width:135px}
+.sheet-legacy{font-size:10px;line-height:1.4;margin-top:3px}
+.sheet-set-date{white-space:nowrap;color:var(--purple);background:#f2ebfc}
+@media(max-width:600px){.sheet-dialog .modalhead h2{font-size:24px}.account-name-editor{max-width:100%}}
+
+/* V22: payer is a plain editable column; material signs reflect the running balance. */
+.sheet-receivables .sheet-contact-cell,.sheet-receivables .sheet-person-cell{min-width:160px;max-width:220px}
+.entry-sheet .sheet-contact-cell input{margin-top:0}
+.material-balance-status.pending{background:#fff0ed;color:var(--red)}
+.material-balance-status.paid{background:#e9f8ed;color:var(--green)}
+
+/* V23: signed employee balances are visible directly on the editable field. */
+.entry-sheet input.balance-positive{color:var(--green);font-weight:650}
+.entry-sheet input.balance-negative{color:var(--red);font-weight:650}
+.entry-sheet input.balance-neutral{color:var(--ink)}
+
+/* V24: consistent day/month/year text editor, with a calendar button. */
+.date-field{position:relative;display:block;min-width:152px;width:100%}
+.entry-sheet .date-field input[data-date]{padding-right:34px;font-variant-numeric:tabular-nums;letter-spacing:.01em}
+.date-field .calendar-button{position:absolute;top:50%;right:4px;transform:translateY(-50%);display:grid;place-items:center;width:28px;height:28px;padding:4px;background:transparent;color:var(--ink);border:0;z-index:2}
+.date-field .calendar-button:hover{background:#eee8fa}
+.calendar-button svg{width:18px;height:18px}
+.date-field .calendar-button:active{transform:translateY(-50%) scale(.96)}
+.entry-sheet .date-field input.date-native-picker{position:absolute;right:5px;top:50%;transform:translateY(-50%);width:28px;min-width:0;height:28px;padding:0;border:0;opacity:0;pointer-events:none;z-index:1}
+.entry-sheet .date-field input.date-native-fallback{pointer-events:auto;z-index:3}
+.date-native-fallback::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;padding:0;margin:0;cursor:pointer}
+.sheet-salary{min-width:800px}
+
+/* V25: compact Party ledger with a calculated running amount. */
+.sheet-receivables{min-width:950px}
+.sheet-receivables .sheet-upi-cell{min-width:170px}
+.sheet-receivables .sheet-calc{min-width:140px}
+.sheet-receivables .sheet-action-cell{min-width:180px}
+.sheet-receivables .party-total{font-weight:700;color:var(--ink);font-variant-numeric:tabular-nums}
+
+/* V26: optional aggregate totals and an editable material calculation. */
+#materialTotals[hidden]{display:none!important}
+.material-page-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.material-totals-toggle{white-space:nowrap;background:transparent;border:1px solid var(--line);color:var(--ink);padding:8px 12px;font-weight:600}
+.material-totals-toggle:hover{background:var(--soft)}
+.entry-sheet th.sheet-multiply,.entry-sheet td.sheet-multiply{width:30px;min-width:30px;max-width:30px;text-align:center;padding:4px 2px;font-weight:700;color:#756b87;font-size:16px}
+.entry-sheet .sheet-total-input{min-width:135px;background:#f8f6fc}
+.entry-sheet .sheet-total-input input{font-weight:650;font-variant-numeric:tabular-nums}
+.sheet-material{min-width:1100px}
+
+/* V27: employee aggregates are revealed only when requested. */
+#employeePaymentTotals[hidden]{display:none!important}
+
+/* V28: account-scoped monthly deletion — hidden until requested. */
+.month-delete-panel{border:1px solid #e4dbe9;background:#fcfafc;padding:14px 16px;margin-bottom:14px}
+.month-delete-heading{display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;margin-bottom:10px}
+.month-delete-heading b{font-weight:650;color:var(--ink)}
+.month-delete-heading .muted{font-size:12px}
+.month-delete-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:6px;max-height:180px;overflow:auto}
+.month-delete-option{display:flex;align-items:center;gap:9px;padding:9px 10px;background:#fff;border:1px solid var(--line);cursor:pointer;font-size:13px}
+.month-delete-option input[type=checkbox]{appearance:auto;accent-color:var(--purple);width:16px;height:16px;min-width:16px;margin:0;padding:0;cursor:pointer}
+.month-delete-option .muted{margin-left:auto;font-size:12px;white-space:nowrap}
+.month-delete-option:has(input:checked){border-color:#d9a6a1;background:#fff4f2}
+.month-delete-footer{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;padding-top:12px;font-size:13px}
+.month-delete-confirm{font-weight:650}
+.month-delete-confirm:disabled{opacity:.45;cursor:not-allowed}
+
+/* Online viewer connection: optional; desktop ledger layout is unchanged. */
+.cloud-settings{border-top:1px solid var(--line);margin-top:12px;padding-top:5px}
+.cloud-settings p{font-size:13px}
+.cloud-connect-form{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:16px}
+.cloud-connect-form label{display:flex;flex-direction:column;gap:5px;font-size:13px;color:var(--muted)}
+.cloud-connect-form button,.cloud-connect-form p{grid-column:1/-1}
+.cloud-connect-form input{width:100%}
+.cloud-connected{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.cloud-view-link{color:var(--purple);font-size:13px;white-space:nowrap;text-decoration:none;font-weight:650}
+#cloudViewStatus{font-size:12px;text-align:right;overflow-wrap:anywhere;max-width:33%}
+@media(max-width:600px){.cloud-connect-form{grid-template-columns:1fr}#cloudViewStatus{max-width:100%;text-align:left}footer{flex-wrap:wrap}}

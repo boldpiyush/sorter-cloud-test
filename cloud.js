@@ -18,14 +18,15 @@ const SorterCloud=(()=>{
   return refreshing;
  }
  async function api(path,opts){const t=await token();return request('/rest/v1/sorter_workspaces'+path,opts,t)}
- const filter=()=>'?owner_id=eq.'+encodeURIComponent(session.user.id);
- async function load(){const rows=await api(filter()+'&select=data,revision');if(!Array.isArray(rows)||rows.length>1)throw Error('Unexpected workspace response');return rows[0]||null}
+ const filter=()=>{if(!session)throw Error('Sign in first');return '?owner_id=eq.'+encodeURIComponent(session.user.id)};
+ async function load(){const rows=await api(filter()+'&select=data,revision');if(!Array.isArray(rows)||rows.length>1)throw Error('Unexpected workspace response');const row=rows[0];if(row&&(!Number.isSafeInteger(row.revision)||row.revision<1))throw Error('Invalid cloud revision');return row||null}
  async function save(data,revision){
   const body=JSON.stringify(revision===null?{data,revision:1}:{data,revision:revision+1});
-  if(new TextEncoder().encode(body).length>4*1024*1024)throw Error('Workspace exceeds the 4 MB prototype sync limit. Your local data is retained.');
+  if(new TextEncoder().encode(body).length>4*1024*1024)throw Error('Workspace exceeds the 4 MB sync limit. Your local data is retained.');
   const rows=await api(revision===null?'?select=revision':filter()+'&revision=eq.'+revision+'&select=revision',{method:revision===null?'POST':'PATCH',headers:{Prefer:'return=representation'},body});
   if(!Array.isArray(rows)||rows.length!==1){const e=new Error('Cloud revision changed; sync stopped to protect your records.');e.conflict=true;throw e}
-  return rows[0].revision;
+  if(!Number.isSafeInteger(rows[0].revision)||rows[0].revision!==(revision===null?1:revision+1))throw Error('Unexpected cloud revision');return rows[0].revision;
  }
- return {login,load,save,user:()=>session?.user||null};
+ function signout(){session=null;refreshing=null}
+ return {login,load,save,signout,user:()=>session?.user||null};
 })();

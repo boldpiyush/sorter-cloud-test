@@ -1,4 +1,16 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#f1eef8"><title>Sorter Mobile</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="mobile.css"></head><body>
-<section id="gate" class="gate"><form id="login"><img src="logo.svg" width="160" alt="Sorter"><h1>Welcome back</h1><p>View your business records on the go.</p><label>Email address<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button class="primary">Sign in</button><p id="error" role="status"></p></form></section>
-<div id="workspace" hidden><header><img src="logo.svg" width="134" alt="Sorter"><button id="refresh" aria-label="Refresh records">↻ Refresh</button></header><main><div class="sub" id="account"></div><div id="status" role="status">Loading…</div><section id="content"></section></main><nav id="nav" aria-label="Sections"><button data-tab="home">Overview</button><button data-tab="people">Employees</button><button data-tab="materials">Material</button><button data-tab="parties">Party</button></nav><footer><button id="signout">Sign out</button><span>View only</span></footer></div>
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#f4f1fa"><title>Sorter — Mobile view</title><link rel="icon" href="icon.svg"><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&amp;display=swap"><link rel="stylesheet" href="mobile.css"></head>
+<body>
+<section id="gate" class="gate"><form id="login"><img src="logo.svg" width="166" alt="Sorter"><h1>View your records</h1><p>Sign in with the account connected to your laptop.</p><label>Email address<input name="email" type="email" autocomplete="username" required></label><label>Password<input name="password" type="password" autocomplete="current-password" required></label><button type="submit" class="primary">Sign in</button><p id="error" role="status"></p></form></section>
+<div id="workspace" hidden>
+<header class="top"><img src="logo.svg" width="138" alt="Sorter"><button id="refresh" class="small-button" aria-label="Refresh records">↻ Refresh</button></header>
+<div class="connection"><span id="status" role="status">Loading saved records…</span><span class="view-only">View only</span></div>
+<main id="content"></main>
+<footer><span id="account"></span><button id="signout" class="small-button">Sign out</button></footer><div class="credit">Designed and built by - <a href="https://boldpiyush.com/" target="_blank" rel="noopener noreferrer">Bold Piyush</a></div>
+<nav id="nav" aria-label="Sections">
+<button data-tab="home"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>Dashboard</button>
+<button data-tab="people"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="7" r="3.5"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/></svg>Employees</button>
+<button data-tab="materials"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v16H3zM3 10h18M9 4v6M15 10v10M3 15h18"/></svg>Material</button>
+<button data-tab="parties"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17m-4-4 4 4-4 4M21 16H4m4-4-4 4 4 4"/></svg>Party</button>
+</nav></div>
 <script src="cloud.js" defer></script><script src="mobile.js" defer></script></body></html>
