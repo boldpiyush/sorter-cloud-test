@@ -217,3 +217,9 @@ owner filtering, revision conflicts, payload caps, V28 projection, calculation
 parity, legacy history, blank UPI ID, and isolation between same-name accounts.
 They do not authenticate against Supabase, test the live deployment, prove RLS
 policies, or exercise a real phone browser. Perform the dummy-data checks above.
+
+V28 ONLINE UPDATE 2 — ZERO DEFAULTS
+Zero defaults in salary, advance, payment, pending and Give editors are displayed as blank, while remaining numerically zero. Nonzero values still display normally. A deliberate zero quantity, rate or manual material total is retained to preserve its meaning. Saved totals and required positive Party/receipt amounts are unchanged.
+
+V28 ONLINE UPDATE 3 — ACCOUNT STATEMENTS (DESKTOP ONLY)
+Open any Employee Payments, Material, Party or receipt history and click Account statement. Choose All, This month, This week (Monday–Sunday, IST), or Custom to select one or multiple months. Click Print / Save as PDF; Chrome or Edge opens the standard print dialog where you can select a printer or Save as PDF. The print view shows only saved entries for the selected account and period, with the existing running amounts, no aggregate summary or closing balance. The printed page uses repeatable table headers and A4 layout (landscape for Material). The feature works locally and does not contact Supabase or alter mobile viewing. Undated legacy salary rows can be included by their recorded month, but not by a week with no known date.

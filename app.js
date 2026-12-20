@@ -86,7 +86,12 @@ function formatNumberField(el){
  }
  validateNumberField(el);
 }
-function setNumberField(el,value){el.value=formatIndianInput(el.name==='pending'&&numericValue(value)>0?'+'+ungroup(value):value);validateNumberField(el)}
+// Show zero defaults as empty in money fields where blank has the same meaning.
+const zeroBlankFields=new Set(['total','advance','pending','base','payment','give']);
+function numberEditorValue(n,value){
+ return zeroBlankFields.has(n)&&value!==null&&value!==undefined&&numericValue(value)===0?'':formatIndianInput(value);
+}
+function setNumberField(el,value){el.value=numberEditorValue(el.name,el.name==='pending'&&numericValue(value)>0?'+'+ungroup(value):value);validateNumberField(el)}
 const amt=n=>Math.round((numericValue(n)||0)*100)/100;
 const fresh=()=>({version:1,people:[],purchases:[],attendance:{},payroll:{},salaryEntries:{},receivables:[]});
 let state=fresh(),db,route='dashboard',day=today(),month=today().slice(0,7),year=today().slice(0,4),period='month',search='',expanded=new Set(),selectedPerson=null,toastTimer,writeQueue=Promise.resolve(),writing=false;
@@ -383,7 +388,7 @@ function syncMaterialDraftTotal(row,d,changedField){
  else if(factorsChanged||changedField==='qty1'||changedField==='rate'){
   const product=materialCalculatedTotal(quantity,rateValue);
   if(quantity!==null&&rateValue!==null&&product!==null){
-   setNumberField(total,product);d.values.manualTotal=false;
+   setNumberField(total,product===0?'':product);d.values.manualTotal=false;
   }else if(!d.values.manualTotal){setNumberField(total,'');}
  }
  const old=ledgerRecords('material').find(r=>r.id===d.recordId);
@@ -548,10 +553,10 @@ document.addEventListener('input',e=>{if(e.target.matches?.('[data-number]'))for
 document.addEventListener('change',e=>{if(e.target.matches?.('[data-number]'))formatNumberField(e.target)},true);
 
 const field=(label,html,wide=false)=>`<label class="${wide?'wide':''}">${label}${html}</label>`;
-const input=(n,v,type='text',extra='')=>type==='date'?dateEditor(n,v,extra):type==='number'?`<input name="${n}" type="text" inputmode="decimal" data-number value="${esc(formatIndianInput(v))}" ${extra}>`:`<input name="${n}" type="${type}" value="${esc(v)}" ${extra}>`;
+const input=(n,v,type='text',extra='')=>type==='date'?dateEditor(n,v,extra):type==='number'?`<input name="${n}" type="text" inputmode="decimal" data-number value="${esc(numberEditorValue(n,v))}" ${extra}>`:`<input name="${n}" type="${type}" value="${esc(v)}" ${extra}>`;
 const area=(n,v)=>`<textarea name="${n}">${esc(v)}</textarea>`;
 const select=(n,opts,v)=>`<select name="${n}">${opts.map(([k,l])=>`<option value="${esc(k)}" ${k===v?'selected':''}>${esc(l)}</option>`).join('')}</select>`;
-const amount=(n,v)=>input(n,v,'number','min="0" step="0.01" required');
+const amount=(n,v)=>input(n,v,'number','min="0" step="0.01"');
 // Opening balances use the same base/extras/paid ledger as previous versions.
 const balanceKeys=['total','advance','pending'];
 function balancePaise(value){
@@ -559,12 +564,13 @@ function balancePaise(value){
  const n=numericValue(value),cents=Math.round(n*100);
  return Number.isFinite(n)&&Number.isSafeInteger(cents)&&Math.abs(n-cents/100)<1e-7?cents:NaN;
 }
+const zeroBalancePaise=value=>value===''?0:balancePaise(value);
 function calculateOpeningBalance(values,edited,previous=[],prior=0){
  const keys=balanceKeys,history=previous.filter(k=>k!==edited);
  if(!keys.includes(edited))return null;
  const other=history.at(-1)||(edited==='advance'?'total':edited==='pending'?'total':'advance');
  const anchors=[other,edited],derived=keys.find(k=>!anchors.includes(k));
- const v=Object.fromEntries(keys.map(k=>[k,balancePaise(values[k])]));
+ const v=Object.fromEntries(keys.map(k=>[k,zeroBalancePaise(values[k])]));
  if(!Number.isSafeInteger(v[other])||!Number.isSafeInteger(v[edited]))return null;
  if(derived==='total')v.total=prior+v.advance-v.pending;
  if(derived==='advance')v.advance=v.pending-prior+v.total;
@@ -579,7 +585,7 @@ function colorPendingInput(field,value){
 }
 function openingBalancePreview(form){
  const fields=Object.fromEntries(balanceKeys.map(k=>[k,form.elements[k]]));
- const v=Object.fromEntries(balanceKeys.map(k=>[k,balancePaise(fields[k].value)]));
+ const v=Object.fromEntries(balanceKeys.map(k=>[k,zeroBalancePaise(fields[k].value)]));
  const valid=balanceKeys.every(k=>Number.isSafeInteger(v[k])&&fields[k].validity.valid)&&v.total>=0&&v.advance>=0&&v.pending===profilePrior(form)+v.advance-v.total;
  const out=form.querySelector('[data-opening-result]');
  out.textContent=!valid?'Enter valid amounts to calculate the balance.':'Pending '+signedMaterialMoney(v.pending/100);
@@ -607,7 +613,7 @@ function salaryAmountsFromTotal(total,old){
  return {base:(cents(total)-cents(extras))/100,extras};
 }
 function readEmployeeBalance(f,editing,prior=0,old){
- const total=balancePaise(f.get('total')),advance=balancePaise(f.get('advance')),pending=balancePaise(f.get('pending'));
+ const total=zeroBalancePaise(f.get('total')),advance=zeroBalancePaise(f.get('advance')),pending=zeroBalancePaise(f.get('pending'));
  if(![total,advance,pending].every(Number.isSafeInteger)||total<0||advance<0||pending!==prior+advance-total)throw Error('Pending must equal the previous balance plus payment minus salary.');
  if(!validCash(total/100)||!validCash(advance/100))throw Error('Enter valid non-negative amounts.');
  return {...salaryAmountsFromTotal(total/100,old),paid:advance/100,total:total/100};
@@ -615,7 +621,7 @@ function readEmployeeBalance(f,editing,prior=0,old){
 function employeeEntryFields(p,r,prior){
  const total=r?amt(r.base+r.extras):p?salaryDefault(p):0,paid=r?.amount||0,pending=(prior+cents(paid)-cents(total))/100;
  const headings=['Date joined','Job title','Salary / total (₹)','Payment (₹)','Pending (₹)',...(p?['Notes']:[])];
- const cells=[input('joined',p?.joined||today(),'date','required aria-label="Date joined"'),input('job',p?.job||'','text','maxlength="150" placeholder="Job title" aria-label="Job title"'),amount('total',total),amount('advance',paid),input('pending',pending>0?'+'+pending:pending,'number','step="0.01" required class="'+(pending>0?'balance-positive':pending<0?'balance-negative':'balance-neutral')+'"')];
+ const cells=[input('joined',p?.joined||today(),'date','required aria-label="Date joined"'),input('job',p?.job||'','text','maxlength="150" placeholder="Job title" aria-label="Job title"'),amount('total',total),amount('advance',paid),input('pending',pending>0?'+'+pending:pending,'number','step="0.01" class="'+(pending>0?'balance-positive':pending<0?'balance-negative':'balance-neutral')+'"')];
  if(p)cells.push(area('notes',p.notes));
  const nameBox=p?`<div class="account-name-editor" id="employeeNameEditor" hidden>${field('Rename employee',input('name',p.name,'text','required maxlength="100" aria-label="Employee name"'))}</div>`:`<div class="account-name-editor">${field('Employee name',input('name','','text','required maxlength="100" placeholder="Enter employee name" aria-label="Employee name"'))}</div>`;
  const hint=p&&r?'Latest salary row · '+(r.date?dateLabel(r.date):r.legacyMonth+' · date not set')+' · Previous balance '+signedMaterialMoney(prior/100):'Enter any two of salary, payment and pending.';
@@ -648,7 +654,7 @@ function editPerson(id){
  const form=$('#editForm');form.dataset.priorBalance=String(prior);form.dataset.balanceAnchors='total,advance';
 }
 function fillEmployeePaid(form){
- const total=balancePaise(form.elements.total.value),payment=total-profilePrior(form);
+ const total=zeroBalancePaise(form.elements.total.value),payment=total-profilePrior(form);
  if(!Number.isSafeInteger(total)||total<0){toast('Enter a valid total first.');return}
  setNumberField(form.elements.advance,Math.max(0,payment)/100);setNumberField(form.elements.pending,Math.max(0,-payment)/100);form.dataset.balanceAnchors='total,advance';openingBalancePreview(form);
 }
@@ -749,7 +755,7 @@ function makeSheetDraft(recordId=''){
  let v={};
  if(kind==='material'){
   const old=ledgerRecords(kind).find(r=>r.id===recordId);
-  v={date:old?.date||today(),item:old?.item||'',qty1:old?materialQuantity(old)??'':'',rate:old?.rate??'',totalBalance:old?.price??'',manualTotal:!!old&&(!isRateRecord(old)||old.manualTotal===true),give:old?.paid??'',notes:old?.notes||''};
+  v={date:old?.date||today(),item:old?.item||'',qty1:old?materialQuantity(old)??'':'',rate:old?.rate??'',totalBalance:old&&old.price===0&&isRateRecord(old)&&old.manualTotal!==true?'':old?.price??'',manualTotal:!!old&&(!isRateRecord(old)||old.manualTotal===true),give:old?.paid??'',notes:old?.notes||''};
  }else if(kind==='receivables'){
   const old=ledgerRecords(kind).find(r=>r.id===recordId);
   v={date:old?.date||today(),partyName:partyPayerName(old),moneyMethod:old?.moneyMethod||'',moneyDetails:old?old.moneyDetails||'':lastPartyUpiId(sheet.key),amount:old?.amount??''};
@@ -796,7 +802,7 @@ function sheetDraftRow(d){
  }else{
   const p=person(sheet.id);
   const dateAttrs='required aria-label="Payment date"';
-  cells=sheetCell(input('date',v.date,'date',dateAttrs))+sheetCell(esc(p.job||'—'))+sheetCell(sheetMoney('base',v.base,true),'sheet-money-cell')+sheetCell(sheetMoney('payment',v.payment,true),'sheet-money-cell')+sheetCell('<output data-sheet-pending>—</output>','sheet-calc')+draftActions(d);
+  cells=sheetCell(input('date',v.date,'date',dateAttrs))+sheetCell(esc(p.job||'—'))+sheetCell(sheetMoney('base',v.base),'sheet-money-cell')+sheetCell(sheetMoney('payment',v.payment),'sheet-money-cell')+sheetCell('<output data-sheet-pending>—</output>','sheet-calc')+draftActions(d);
  }
  return `<tr class="sheet-draft" data-sheet-id="${esc(d.id)}">${cells}</tr>`;
 }
@@ -877,7 +883,7 @@ function monthDeletePanel(){
 function toggleMonthDelete(){
  if(sheetBusy||deletionBusy||!sheet||!modal.open||modalContext?.type!=='sheet')return;
  captureSheetDrafts();
- sheet.deleteMonthsOpen=!sheet.deleteMonthsOpen;sheet.deleteMonths=new Set();
+ sheet.deleteMonthsOpen=!sheet.deleteMonthsOpen;sheet.deleteMonths=new Set();if(sheet.deleteMonthsOpen)sheet.statementOpen=false;
  renderSheet();
  if(sheet.deleteMonthsOpen)$('#monthDeletePanel')?.querySelector('input')?.focus();
  else modal.querySelector('[data-action="month-delete-toggle"]')?.focus();
@@ -926,6 +932,127 @@ async function deleteSelectedMonths(){
  finally{sheetBusy=false;modal.inert=false}
 }
 
+
+// Desktop-only statement. Filter known dates without touching records or cloud sync.
+const statementModes=[['all','All'],['month','This month'],['week','This week'],['custom','Custom']];
+function statementWeek(day=today()){
+ const start=civil(day);start.setUTCDate(start.getUTCDate()-((start.getUTCDay()+6)%7));
+ const end=new Date(start);end.setUTCDate(end.getUTCDate()+6);
+ return [civilKey(start),civilKey(end)];
+}
+function statementFilter(records,kind,mode,months=new Set(),day=today()){
+ if(mode==='all')return records.slice();
+ if(mode==='month')return records.filter(r=>monthDeleteKey(r,kind)===day.slice(0,7));
+ if(mode==='custom')return records.filter(r=>months.has(monthDeleteKey(r,kind)));
+ if(mode==='week'){
+  const [start,end]=statementWeek(day);
+  return records.filter(r=>civilValid(r.date)&&r.date>=start&&r.date<=end);
+ }
+ return [];
+}
+function statementPeriod(mode,months,day=today()){
+ if(mode==='all')return 'All entries';
+ if(mode==='month')return monthDeleteLabel(day.slice(0,7));
+ if(mode==='week'){const [start,end]=statementWeek(day);return dateLabel(start)+' – '+dateLabel(end)}
+ return [...months].sort().map(monthDeleteLabel).join(' · ');
+}
+function statementPanel(){
+ if(!sheet.statementOpen)return '';
+ const records=monthDeleteRecords(),mode=sheet.statementMode||'all',selected=sheet.statementMonths||new Set();
+ const groups=monthDeleteGroups(records,sheet.kind),count=statementFilter(records,sheet.kind,mode,selected).length;
+ return `<section id="statementPanel" class="statement-panel" aria-label="Account statement"><div class="statement-controls"><b>Account statement</b><label class="statement-period-label">Period <select id="statementMode" aria-label="Statement period">${statementModes.map(([value,label])=>`<option value="${value}" ${mode===value?'selected':''}>${label}</option>`).join('')}</select></label></div>${mode==='custom'?`<div class="month-delete-list statement-month-list">${groups.length?groups.map(([m,n])=>`<label class="month-delete-option statement-month-option"><input type="checkbox" data-statement-month="${esc(m)}" ${selected.has(m)?'checked':''}><span>${esc(monthDeleteLabel(m))}</span><span class="muted">${entryCount(n)}</span></label>`).join(''):'<span class="muted">No dated entries.</span>'}</div>`:''}<div class="month-delete-footer"><span id="statementCount" role="status">${entryCount(count)} selected</span><div class="inline"><button type="button" class="mini" data-action="statement-toggle">Cancel</button><button type="button" class="mini primary" data-action="statement-print" ${count?'':'disabled'}>Print / Save as PDF</button></div></div></section>`;
+}
+function toggleStatement(){
+ if(sheetBusy||deletionBusy||!sheet||!modal.open||modalContext?.type!=='sheet')return;
+ captureSheetDrafts();
+ sheet.statementOpen=!sheet.statementOpen;sheet.statementMode='all';sheet.statementMonths=new Set();
+ if(sheet.statementOpen){sheet.deleteMonthsOpen=false;sheet.deleteMonths=new Set()}
+ renderSheet();
+ if(sheet.statementOpen)$('#statementMode')?.focus();else modal.querySelector('[data-action="statement-toggle"]')?.focus();
+}
+function changeStatementMode(mode){
+ if(!sheet?.statementOpen||!statementModes.some(([k])=>k===mode))return;
+ captureSheetDrafts();sheet.statementMode=mode;renderSheet();$('#statementMode')?.focus();
+}
+function changeStatementMonth(input){
+ if(!sheet?.statementOpen||!monthDeleteGroups().some(([m])=>m===input.dataset.statementMonth))return;
+ if(input.checked)sheet.statementMonths.add(input.dataset.statementMonth);else sheet.statementMonths.delete(input.dataset.statementMonth);
+ const count=statementFilter(monthDeleteRecords(),sheet.kind,sheet.statementMode,sheet.statementMonths).length;
+ $('#statementCount').textContent=entryCount(count)+' selected';
+ const button=modal.querySelector('[data-action="statement-print"]');if(button)button.disabled=!count;
+}
+function statementAccount(workspace,kind,id,key){
+ if(kind==='salary'){
+  const p=workspace.people.find(p=>p.id===id);
+  return p?{name:p.name,job:p.job,records:salaryRows(id,workspace)}:null;
+ }
+ if(kind==='receipt'){
+  const parent=workspace.receivables.find(r=>r.id===id);
+  if(!parent)return null;
+  return {name:parent.personId?workspace.people.find(p=>p.id===parent.personId)?.name||'Unknown person':parent.contact||'No name',parent,records:parent.payments};
+ }
+ const records=(kind==='material'?workspace.purchases:workspace.receivables).filter(r=>ledgerKey(r)===key);
+ if(!records.length)return null;
+ const r=records[0],name=r.personId?workspace.people.find(p=>p.id===r.personId)?.name||'Unknown person':r.contact||'No name';
+ return {name,records};
+}
+function statementTable(account,kind,selected){
+ let headers,rows=[];
+ const all=account.records,ids=new Set(selected.map(r=>r.id));
+ const newest=kind==='salary'?salaryChronological(all).reverse():newestFirst(all);
+ if(kind==='salary'){
+  const balances=salaryRunningBalances(all);
+  headers=['Date','Job title','Salary / total (₹)','Payment (₹)','Pending (₹)'];
+  rows=newest.filter(r=>ids.has(r.id)).map(r=>[r.date?dateLabel(r.date):r.legacyMonth?monthDeleteLabel(r.legacyMonth)+' (day not set)':'—',account.job||'—',money(amt(r.base+r.extras)),money(r.amount),signedMaterialMoney(balances.get(r.id)/100)]);
+ }else if(kind==='material'){
+  const balances=materialRunningBalances(all);
+  headers=['Date','Material','Quantity','Rate (₹)','Total balance (₹)','Give (₹)','Pending (₹)','Notes'];
+  rows=newest.filter(r=>ids.has(r.id)).map(r=>[dateLabel(r.date),r.item||'—',qtyFormat(materialQuantity(r)),isRateRecord(r)&&r.rate!==null?money(r.rate):'—',money(r.price),money(r.paid),signedMaterialMoney(balances.get(r.id)/100),r.notes||'—']);
+ }else if(kind==='receivables'){
+  const totals=partyRunningTotals(all);
+  headers=['Date','Party name','Method','UPI ID','Amount (₹)','Total amount (₹)'];
+  rows=newest.filter(r=>ids.has(r.id)).map(r=>[dateLabel(r.date),[partyPayerName(r)||'—',r.notes].filter(Boolean).join('\n'),partyMethodLabel(r.moneyMethod)||'—',r.moneyMethod==='upi'?r.moneyDetails||'—':'—',hasPartyAmount(r)?money(r.amount):'—',money(totals.get(r.id)/100)]);
+ }else{
+  let paid=0;const balances=new Map();
+  for(const r of chronological(all)){paid+=cents(r.amount);balances.set(r.id,cents(account.parent.amount)-paid)}
+  headers=['Date','Party name','Method','Details','Amount (₹)','Pending (₹)'];
+  rows=newest.filter(r=>ids.has(r.id)).map(r=>[dateLabel(r.date),partyPayerName(account.parent)||'—',partyMethodLabel(r.method)||'—',r.details||'—',money(r.amount),money(balances.get(r.id)/100)]);
+ }
+ return {headers,rows};
+}
+function statementHTML(account,kind,selected,period){
+ const {headers,rows}=statementTable(account,kind,selected);
+ const title=account.name+' — '+sheetLabels[kind]+' statement';
+ return `<!doctype html><html lang="en"><head><meta charset="utf-8"><title>${esc(title)}</title><style>
+ @page{size:A4 ${kind==='material'?'landscape':'portrait'};margin:13mm}
+ *{box-sizing:border-box}body{margin:0;font-family:"Plus Jakarta Sans",Arial,sans-serif;font-size:10pt;color:#222;background:#fff}header{padding-bottom:12px;margin-bottom:12px;border-bottom:2px solid #7040dc}h1{font-size:20pt;line-height:1.15;margin:4px 0;overflow-wrap:anywhere}.sub{font-size:10pt;color:#555;margin-top:5px;font-weight:500}.brand{font-weight:800;font-size:11pt;color:#7040dc}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{padding:7px 5px;text-align:left;vertical-align:top;border:1px solid #ddd;overflow-wrap:anywhere;white-space:pre-wrap}th{font-size:9pt;font-weight:700;background:#f0ecf8;color:#40364e}td{font-size:9pt;font-variant-numeric:tabular-nums}thead{display:table-header-group}tr{break-inside:avoid;page-break-inside:avoid}td:first-child,th:first-child{width:15%}tbody tr:nth-child(even){background:#faf9fc}html{-webkit-print-color-adjust:exact;print-color-adjust:exact}@media screen{body{padding:25px}}@media print{body{padding:0}}
+ </style></head><body><header><div class="brand">Sorter</div><h1>${esc(account.name)}</h1><div class="sub">${esc(sheetLabels[kind])} · ${esc(period)}</div></header><table><thead><tr>${headers.map(h=>`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.map(row=>`<tr>${row.map(v=>`<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></body></html>`;
+}
+async function printStatement(){
+ if(sheetBusy||deletionBusy||!sheet?.statementOpen||modalContext?.type!=='sheet')return;
+ // Capture the exact account and chosen period before opening the print preview.
+ const {kind,id,key,statementMode:mode}=sheet,months=new Set(sheet.statementMonths),day=today();
+ const expected=statementFilter(monthDeleteRecords(),kind,mode,months,day);
+ if(!expected.length)return;
+ const preview=window.open('','_blank');
+ if(!preview){sheetError('Allow pop-ups for Sorter, then try Print / Save as PDF again.');return}
+ try{
+  preview.opener=null;
+  preview.document.title='Preparing statement…';
+  preview.document.body.textContent='Preparing statement…';
+  // Read committed data only. This also excludes any unsaved draft edits.
+  await writeQueue.catch(()=>{});
+  const saved=(await read())||fresh(),account=statementAccount(saved,kind,id,key);
+  const rows=account?statementFilter(account.records,kind,mode,months,day):[];
+  if(!rows.length||rows.length!==expected.length){preview.close();sheetError('Saved records changed. Reopen the account history and select the period again.');return}
+  if(preview.closed)return;
+  preview.document.open();preview.document.write(statementHTML(account,kind,rows,statementPeriod(mode,months,day)));preview.document.close();
+  // Chrome/Edge's standard print dialog includes Save as PDF. No data is sent online.
+  preview.focus();setTimeout(()=>{if(!preview.closed){try{preview.print()}catch{sheetError('Print preview opened. Press Ctrl+P in that window to print or save as PDF.')}}},250);
+ }catch(err){if(!preview.closed)preview.close();sheetError('Could not open the account statement. Please try again.')}
+}
+
+
 function sheetToolbar(){
  const kind=sheet.kind,isSalary=kind==='salary',isReceipt=kind==='receipt';
  const count=isReceipt?sheetReceipt().payments.length:isSalary?sheetSalary().length:sheet.key?(ledgerGroup(kind,sheet.key)?.records.length||0):0;
@@ -937,7 +1064,7 @@ function sheetToolbar(){
  if(!isSalary&&sheet.key&&!sheet.key.startsWith('u:')&&ledgerGroup(kind==='material'?'receivables':'material',sheet.key)){
   tabs=`<div class="history-tabs">${['material','receivables'].map(k=>groupButton('ledger-history',k,sheet.key,ledgerTitle(k)+' ('+ledgerGroup(k,sheet.key).records.length+')',k===kind?'history-tab active':'history-tab')).join('')}</div>`;
  }
- return `<div class="sheet-toolbar"><div>${summary}${isSalary?`<div class="muted sheet-help">Each row deducts its salary. For a payment only, enter ₹0 for salary.</div>`:lock?'<div class="muted sheet-help">Save the first row, then add more rows for this contact.</div>':''}</div><div class="inline">${isSalary?sheetBtn('toggle-employee-totals',sheet.showTotals?'Hide totals':'Show totals',`aria-controls="employeePaymentTotals" aria-expanded="${!!sheet.showTotals}"`,'mini material-totals-toggle')+sheetBtn('edit-person','Edit employee',`data-id="${sheet.id}"`):''}${isReceipt&&remainingCents(sheetReceipt())>0?sheetBtn('settle-receivable','Fully paid',`data-id="${sheet.id}"`,'mini settle-button'):''}${count&&monthDeleteGroups().length?sheetBtn('month-delete-toggle',sheet.deleteMonthsOpen?'Hide month selection':'Delete by month',`aria-controls="monthDeletePanel" aria-expanded="${!!sheet.deleteMonthsOpen}"`,'mini danger'):''}${add}</div></div>${tabs}`;
+ return `<div class="sheet-toolbar"><div>${summary}${isSalary?`<div class="muted sheet-help">Each row deducts its salary. For a payment only, leave salary blank or enter ₹0.</div>`:lock?'<div class="muted sheet-help">Save the first row, then add more rows for this contact.</div>':''}</div><div class="inline">${isSalary?sheetBtn('toggle-employee-totals',sheet.showTotals?'Hide totals':'Show totals',`aria-controls="employeePaymentTotals" aria-expanded="${!!sheet.showTotals}"`,'mini material-totals-toggle')+sheetBtn('edit-person','Edit employee',`data-id="${sheet.id}"`):''}${isReceipt&&remainingCents(sheetReceipt())>0?sheetBtn('settle-receivable','Fully paid',`data-id="${sheet.id}"`,'mini settle-button'):''}${count?sheetBtn('statement-toggle','Account statement',`aria-controls="statementPanel" aria-expanded="${!!sheet.statementOpen}"`,'mini'):''}${count&&monthDeleteGroups().length?sheetBtn('month-delete-toggle',sheet.deleteMonthsOpen?'Hide month selection':'Delete by month',`aria-controls="monthDeletePanel" aria-expanded="${!!sheet.deleteMonthsOpen}"`,'mini danger'):''}${add}</div></div>${tabs}`;
 }
 function sheetTableRows(){
  const drafts=sheet.drafts.filter(d=>!d.recordId).slice().reverse().map(sheetDraftRow).join('');
@@ -951,7 +1078,7 @@ function renderSheet(){
  if(!sheet)return;
  const kind=sheet.kind,title=sheet.key||kind==='salary'||kind==='receipt'?sheetName():kind==='receivables'?'New party account':'New material account',scroll=modalContext?.type==='sheet'?$('#sheetScroll'):null,scrollLeft=scroll?.scrollLeft||0,scrollTop=scroll?.scrollTop||0;
  const accountInput=(kind==='material'||kind==='receivables')&&!sheet.key?`<div class="account-name-editor"><label for="sheetAccountName">Account name</label><input id="sheetAccountName" type="text" maxlength="100" required value="${esc(sheet.newName||'')}" placeholder="Enter name" aria-label="Account name"></div>`:'';
- const body=`<div class="sheet-content"><div class="account-section-label">${sheetLabels[kind]}</div>${accountInput}${sheetToolbar()}${monthDeletePanel()}${kind!=='salary'&&sheet.key?`<input class="history-search" id="sheetSearch" value="${esc(sheet.query)}" placeholder="Search transactions" aria-label="Search transactions">`:''}<div class="sheet-scroll" id="sheetScroll"><table class="records entry-sheet sheet-${kind}"><thead><tr>${sheetHeaders[kind].map(h=>h==='×'?'<th scope="col" class="sheet-multiply" aria-label="Multiply">×</th>':`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody id="sheetRows">${sheetTableRows()||`<tr><td colspan="${sheetHeaders[kind].length}" class="sheet-empty">No entries yet. Click + Add row.</td></tr>`}</tbody></table></div><div id="sheetError" class="sheet-error" role="alert" hidden></div></div>`;
+ const body=`<div class="sheet-content"><div class="account-section-label">${sheetLabels[kind]}</div>${accountInput}${sheetToolbar()}${statementPanel()}${monthDeletePanel()}${kind!=='salary'&&sheet.key?`<input class="history-search" id="sheetSearch" value="${esc(sheet.query)}" placeholder="Search transactions" aria-label="Search transactions">`:''}<div class="sheet-scroll" id="sheetScroll"><table class="records entry-sheet sheet-${kind}"><thead><tr>${sheetHeaders[kind].map(h=>h==='×'?'<th scope="col" class="sheet-multiply" aria-label="Multiply">×</th>':`<th scope="col">${esc(h)}</th>`).join('')}</tr></thead><tbody id="sheetRows">${sheetTableRows()||`<tr><td colspan="${sheetHeaders[kind].length}" class="sheet-empty">No entries yet. Click + Add row.</td></tr>`}</tbody></table></div><div id="sheetError" class="sheet-error" role="alert" hidden></div></div>`;
  show(esc(title),body,null,'',{wide:true,back:kind==='receipt'?()=>openLedgerSheet('receivables',ledgerKey(sheetReceipt())):null,context:{type:'sheet',kind,key:sheet.key,id:sheet.id,m:sheet.m}});
  modal.classList.add('sheet-dialog');const sc=$('#sheetScroll');if(sc){sc.scrollLeft=scrollLeft;sc.scrollTop=scrollTop}
  for(const row of modal.querySelectorAll('.sheet-draft'))updateSheetRow(row);
@@ -1020,7 +1147,7 @@ function readSheetRecord(kind,d,values,key){
  return next;
 }
 function readSalaryRow(d,v){
- const rows=sheetSalary(),old=rows.find(r=>r.id===d.recordId),salary=balancePaise(v.base)/100,amount=balancePaise(v.payment)/100,date=parseDateInput(v.date);
+ const rows=sheetSalary(),old=rows.find(r=>r.id===d.recordId),salary=zeroBalancePaise(v.base)/100,amount=zeroBalancePaise(v.payment)/100,date=parseDateInput(v.date);
  if(!date)throw Error('Enter a valid date in DD/MM/YYYY format.');
  if(![salary,amount].every(validCash))throw Error('Enter valid non-negative amounts.');
  if(!salary&&!amount&&!old)throw Error('Enter a salary or payment amount.');
@@ -1087,8 +1214,8 @@ async function deleteSalaryRow(id){
 }
 
 modal.addEventListener('cancel',e=>{if(sheetBusy||!allowLeaveSheet())e.preventDefault()});
-document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.disabled)return;if(b.dataset.nav){navigate(b.dataset.nav);return}let {action,id,value,month:m,doc}=b.dataset;if(!action)return;let p=person(id);switch(action){case 'open-date-picker':openDatePicker(b);break;case 'save-form':saveFormByClick(b,e);break;case 'close':if(!sheetBusy&&allowLeaveSheet())modal.close();break;case 'salary-sheet':openSalarySheet(id);break;case 'sheet-add':addSheetRow();break;case 'sheet-edit':editSheetRow(id);break;case 'sheet-save':saveSheetRow(b.dataset.sheetId,e);break;case 'sheet-fill-receipt':fillReceiptSheet(b.dataset.sheetId);break;case 'sheet-cancel':cancelSheetRow(b.dataset.sheetId);break;case 'sheet-delete-salary':deleteSalaryRow(id);break;case 'month-delete-toggle':toggleMonthDelete();break;case 'month-delete-confirm':deleteSelectedMonths();break;case 'back-modal':if(modalBack)modalBack();else modal.close();break;case 'employee-history':employeeHistory(id);break;case 'ledger-history':showLedgerHistory(b.dataset.kind,b.dataset.key);break;case 'new-ledger':openLedgerSheet(b.dataset.kind,'',true);break;case 'continue-ledger':openLedgerSheet(b.dataset.kind,b.dataset.key,true);break;case 'export':backup();break;case 'restore':$('#restoreFile').click();break;case 'persistent':(async()=>{try{let ok=await navigator.storage?.persist?.();toast(ok?'Persistent storage granted':'Browser did not grant persistent storage. Keep backups.')}catch{toast('Persistent storage not available')}})();break;case 'add-person':editPerson();break;case 'edit-person':if(allowLeaveSheet())editPerson(id);break;case 'fill-employee-paid':fillEmployeePaid($('#editForm'));break;case 'employee-delete-menu':employeeDeleteMenu(id);break;case 'delete-person':deleteEmployee(id);break;case 'delete-person-detail':deletePersonDetail(id,value);break;case 'rename-employee':{const e=$('#employeeNameEditor');if(e){e.hidden=false;e.querySelector('input')?.focus()}break;}case 'archive':if(p.archived){p.archived=false;delete p.archivedDate;modal.close();changed()}else if(confirm(`Archive ${p.name}? Existing records are retained.`)){p.archived=true;p.archivedDate=today();modal.close();changed()}break;case 'toggle-material-totals':toggleMaterialTotals(b);break;case 'toggle-employee-totals':toggleEmployeeTotals(b);break;case 'add-material':chooseLedgerEntry('material');break;case 'edit-material':openLedgerSheet('material','',false,id);break;case 'delete-material':deleteMaterial(id);break;case 'add-receivable':chooseLedgerEntry('receivables');break;case 'edit-receivable':openLedgerSheet('receivables','',false,id);break;case 'receive-payment':editReceipt(id);break;case 'settle-receivable':settleReceivable(id);break;case 'fill-receipt-balance':{const f=$('#editForm');setNumberField(f.elements.amount,value);f.elements.amount.dispatchEvent(new Event('input',{bubbles:true}));break}case 'receivable-history':showReceipts(id);break;case 'edit-receipt':editReceipt(id,doc);break;case 'delete-receipt':removeReceipt(id,doc);break;case 'delete-receivable':removeReceivable(id);break;case 'documents':documents(id);break;case 'download-doc':{let d=p.docs.find(x=>x.id===doc);if(d){let bytes=Uint8Array.from(atob(d.data.split(',')[1]),c=>c.charCodeAt(0));download(new Blob([bytes],{type:'application/octet-stream'}),d.name)}break}case 'delete-doc':if(p&&p.docs.some(x=>x.id===doc)&&confirm('Delete this attachment?')){commitDeletion(()=>{p.docs=p.docs.filter(x=>x.id!==doc)},()=>documents(id))}break;}});
-document.addEventListener('change',async e=>{let t=e.target;if(t.matches?.('[data-delete-month]')){changeMonthDelete(t);return}const draft=t.closest?.('.sheet-draft');if(draft){updateSheetRow(draft,t.name);return}if(t.id==='month'){if(!t.value||!t.validity.valid||t.value>today().slice(0,7)){t.value=month;toast('Choose a valid month no later than the current month (IST).');return}month=t.value;render()}if(t.id==='restoreFile'&&t.files[0]){await restore(t.files[0]);t.value=''}if(t.id==='docUpload'){let p=person(t.dataset.id);try{for(let f of t.files){if(f.size>10*1024*1024){toast(`${f.name} is over 10 MB`);continue}let data=await new Promise((resolve,reject)=>{let reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)});p.docs.push({id:uid(),name:f.name,size:f.size,data})}changed();documents(p.id)}catch{toast('Could not attach file')}}});
+document.addEventListener('click',e=>{let b=e.target.closest('button');if(!b)return;if(b.disabled)return;if(b.dataset.nav){navigate(b.dataset.nav);return}let {action,id,value,month:m,doc}=b.dataset;if(!action)return;let p=person(id);switch(action){case 'open-date-picker':openDatePicker(b);break;case 'save-form':saveFormByClick(b,e);break;case 'close':if(!sheetBusy&&allowLeaveSheet())modal.close();break;case 'salary-sheet':openSalarySheet(id);break;case 'sheet-add':addSheetRow();break;case 'sheet-edit':editSheetRow(id);break;case 'sheet-save':saveSheetRow(b.dataset.sheetId,e);break;case 'sheet-fill-receipt':fillReceiptSheet(b.dataset.sheetId);break;case 'sheet-cancel':cancelSheetRow(b.dataset.sheetId);break;case 'sheet-delete-salary':deleteSalaryRow(id);break;case 'month-delete-toggle':toggleMonthDelete();break;case 'month-delete-confirm':deleteSelectedMonths();break;case 'statement-toggle':toggleStatement();break;case 'statement-print':printStatement();break;case 'back-modal':if(modalBack)modalBack();else modal.close();break;case 'employee-history':employeeHistory(id);break;case 'ledger-history':showLedgerHistory(b.dataset.kind,b.dataset.key);break;case 'new-ledger':openLedgerSheet(b.dataset.kind,'',true);break;case 'continue-ledger':openLedgerSheet(b.dataset.kind,b.dataset.key,true);break;case 'export':backup();break;case 'restore':$('#restoreFile').click();break;case 'persistent':(async()=>{try{let ok=await navigator.storage?.persist?.();toast(ok?'Persistent storage granted':'Browser did not grant persistent storage. Keep backups.')}catch{toast('Persistent storage not available')}})();break;case 'add-person':editPerson();break;case 'edit-person':if(allowLeaveSheet())editPerson(id);break;case 'fill-employee-paid':fillEmployeePaid($('#editForm'));break;case 'employee-delete-menu':employeeDeleteMenu(id);break;case 'delete-person':deleteEmployee(id);break;case 'delete-person-detail':deletePersonDetail(id,value);break;case 'rename-employee':{const e=$('#employeeNameEditor');if(e){e.hidden=false;e.querySelector('input')?.focus()}break;}case 'archive':if(p.archived){p.archived=false;delete p.archivedDate;modal.close();changed()}else if(confirm(`Archive ${p.name}? Existing records are retained.`)){p.archived=true;p.archivedDate=today();modal.close();changed()}break;case 'toggle-material-totals':toggleMaterialTotals(b);break;case 'toggle-employee-totals':toggleEmployeeTotals(b);break;case 'add-material':chooseLedgerEntry('material');break;case 'edit-material':openLedgerSheet('material','',false,id);break;case 'delete-material':deleteMaterial(id);break;case 'add-receivable':chooseLedgerEntry('receivables');break;case 'edit-receivable':openLedgerSheet('receivables','',false,id);break;case 'receive-payment':editReceipt(id);break;case 'settle-receivable':settleReceivable(id);break;case 'fill-receipt-balance':{const f=$('#editForm');setNumberField(f.elements.amount,value);f.elements.amount.dispatchEvent(new Event('input',{bubbles:true}));break}case 'receivable-history':showReceipts(id);break;case 'edit-receipt':editReceipt(id,doc);break;case 'delete-receipt':removeReceipt(id,doc);break;case 'delete-receivable':removeReceivable(id);break;case 'documents':documents(id);break;case 'download-doc':{let d=p.docs.find(x=>x.id===doc);if(d){let bytes=Uint8Array.from(atob(d.data.split(',')[1]),c=>c.charCodeAt(0));download(new Blob([bytes],{type:'application/octet-stream'}),d.name)}break}case 'delete-doc':if(p&&p.docs.some(x=>x.id===doc)&&confirm('Delete this attachment?')){commitDeletion(()=>{p.docs=p.docs.filter(x=>x.id!==doc)},()=>documents(id))}break;}});
+document.addEventListener('change',async e=>{let t=e.target;if(t.id==='statementMode'){changeStatementMode(t.value);return}if(t.matches?.('[data-statement-month]')){changeStatementMonth(t);return}if(t.matches?.('[data-delete-month]')){changeMonthDelete(t);return}const draft=t.closest?.('.sheet-draft');if(draft){updateSheetRow(draft,t.name);return}if(t.id==='month'){if(!t.value||!t.validity.valid||t.value>today().slice(0,7)){t.value=month;toast('Choose a valid month no later than the current month (IST).');return}month=t.value;render()}if(t.id==='restoreFile'&&t.files[0]){await restore(t.files[0]);t.value=''}if(t.id==='docUpload'){let p=person(t.dataset.id);try{for(let f of t.files){if(f.size>10*1024*1024){toast(`${f.name} is over 10 MB`);continue}let data=await new Promise((resolve,reject)=>{let reader=new FileReader();reader.onload=()=>resolve(reader.result);reader.onerror=reject;reader.readAsDataURL(f)});p.docs.push({id:uid(),name:f.name,size:f.size,data})}changed();documents(p.id)}catch{toast('Could not attach file')}}});
 document.addEventListener('input',e=>{let t=e.target;const draft=t.closest?.('.sheet-draft');if(draft){updateSheetRow(draft,t.name);return}if(t.id==='sheetSearch'&&sheet&&modalContext?.type==='sheet'){const caret=t.selectionStart;captureSheetDrafts();sheet.query=t.value;renderSheet();const next=$('#sheetSearch');next.focus();next.setSelectionRange(caret,caret);return}if(t.form?.querySelector('[data-opening-result]')){if(balanceKeys.includes(t.name)){syncOpeningBalance(t.form,t.name);return}}if(t.dataset.noteId){let p=person(t.dataset.noteId);if(p){p.notes=t.value;resizeNote(t);persist().catch(()=>{})}return}if(t.id==='historySearch'&&modalContext?.type==='ledger'){
  const {kind,key}=modalContext,q=t.value.trim().toLowerCase();
  const list=newestFirst(ledgerRecords(kind).filter(r=>ledgerKey(r)===key&&(ledgerMatches(kind,r,q)||r.date.includes(q)||dateLabel(r.date).includes(q))));

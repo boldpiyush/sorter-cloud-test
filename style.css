@@ -293,3 +293,12 @@ dialog.sheet-dialog{max-width:min(1600px,calc(100vw - 32px));width:100%;max-heig
 .cloud-view-link{color:var(--purple);font-size:13px;white-space:nowrap;text-decoration:none;font-weight:650}
 #cloudViewStatus{font-size:12px;text-align:right;overflow-wrap:anywhere;max-width:33%}
 @media(max-width:600px){.cloud-connect-form{grid-template-columns:1fr}#cloudViewStatus{max-width:100%;text-align:left}footer{flex-wrap:wrap}}
+
+/* Desktop account statement controls, shown only on request. */
+.statement-panel{padding:14px 16px;background:#f8f5fe;border:1px solid var(--line);margin-bottom:14px}
+.statement-controls{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;font-size:13px}
+.statement-controls b{font-weight:650}
+.statement-period-label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:13px}
+.statement-period-label select{min-width:140px;background:white;border:1px solid var(--line);padding:8px}
+.statement-month-list{margin-top:12px}
+.statement-month-option:has(input:checked){background:#eee8fb;border-color:#c8b4f2}
