@@ -112,12 +112,20 @@ async function refresh(){
    const stamp=data?.publishedAt?new Date(data.publishedAt):null;
    setStatus(stamp&&!isNaN(stamp.getTime())?'Laptop updated '+istDate.format(stamp)+' IST':'Records loaded · time unavailable');
   }else{data=null;revision=null;render();setStatus('No records published yet',true)}
- }catch(e){if(epoch!==sessionEpoch)return;setStatus('Not refreshed · '+(e.message||'Cloud unavailable')+(data?' · showing last loaded data':''),true);if(!data)$('#content').innerHTML=empty(e.message||'Unable to load records. Tap Refresh to retry.')}
- finally{busy=false;$('#refresh').disabled=false}
+ }catch(e){if(epoch!==sessionEpoch)return;if(e.authExpired){showLogin(e.message);return}setStatus('Not refreshed · '+(e.message||'Cloud unavailable')+(data?' · showing last loaded data':''),true);if(!data)$('#content').innerHTML=empty(e.message||'Unable to load records. Tap Refresh to retry.')}
+ finally{if(epoch===sessionEpoch){busy=false;$('#refresh').disabled=false}}
+}
+function showLogin(message=''){
+ sessionEpoch++;busy=false;$('#refresh').disabled=false;data=null;revision=null;groupCache.clear();groupCacheSource=null;tab='home';selected=null;query='';selectedMonth='';showTotals=false;limit=40;
+ $('#content').innerHTML='';$('#account').textContent='';$('#workspace').hidden=true;$('#gate').hidden=false;$('#error').textContent=message;
+}
+async function openSession(user){
+ sessionEpoch++;$('#account').textContent=user.email||'';$('#gate').hidden=true;$('#workspace').hidden=false;
+ setStatus('Loading saved records…');$('#content').innerHTML=empty('Loading saved records…');await refresh();
 }
 $('#login').addEventListener('submit',async e=>{
  e.preventDefault();const f=e.currentTarget,b=f.querySelector('button');b.disabled=true;$('#error').textContent='Signing in…';
- try{const user=await SorterCloud.login(f.elements.email.value.trim(),f.elements.password.value);f.elements.password.value='';sessionEpoch++;$('#account').textContent=user.email;$('#gate').hidden=true;$('#workspace').hidden=false;render();await refresh()}catch(err){$('#error').textContent=err.message||'Sign-in failed'}finally{b.disabled=false}
+ try{const user=await SorterCloud.login(f.elements.email.value.trim(),f.elements.password.value,true);f.elements.password.value='';await openSession(user)}catch(err){$('#error').textContent=err.message||'Sign-in failed'}finally{b.disabled=false}
 });
 document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;const target=b.dataset.tab||b.dataset.go;
  if(target){tab=target;selected=null;query='';selectedMonth='';showTotals=false;limit=40;render();window.scrollTo(0,0)}
@@ -128,7 +136,16 @@ document.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)r
 });
 document.addEventListener('input',e=>{if(e.target.id==='search'){query=e.target.value;limit=40;$('#list').innerHTML=listHTML()}});
 document.addEventListener('change',e=>{if(e.target.id==='monthFilter'){selectedMonth=e.target.value;limit=40;render()}});
-$('#refresh').onclick=refresh;$('#signout').onclick=()=>location.reload();
+$('#refresh').onclick=refresh;$('#signout').onclick=()=>{
+ // Clear the local session immediately; server logout is best-effort and scoped to this device.
+ const logout=SorterCloud.signout(true);showLogin();logout.catch(()=>{});
+};
+window.addEventListener('storage',e=>{
+ if(e.key!==SorterCloud.sessionKey)return;
+ if(!e.newValue){SorterCloud.signout();showLogin();return}
+ try{const next=JSON.parse(e.newValue);if(next.user?.id!==SorterCloud.user()?.id)location.reload()}catch{}
+});
+const remembered=SorterCloud.restore();if(remembered)openSession(remembered);
 setInterval(()=>{if(SorterCloud.user()&&!document.hidden)refresh()},20000);
 window.addEventListener('online',refresh);
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
