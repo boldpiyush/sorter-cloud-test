@@ -29,7 +29,7 @@ const SorterBackupCodec=(()=>{
 })();
 window.SorterDesktopCloud=(()=>{
  let connected=false,blocked=false,running=false,connecting=false,restoring=false,dirty=false,revision=null,timer=null,lastJSON=null,lastPublished=null,head=null,checkpoint=null,stage=null;
- let lastMessage='Not connected',backupMessage='Not connected',cleanupWarning='';
+ let lastMessage='Not connected',backupMessage='Not connected',cleanupWarning='',emptyCandidate=false,emptyApproval=null;
  const $c=s=>document.querySelector(s);
  const stamp=v=>v?new Date(v).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})+' IST':'Not yet backed up';
  function showStatus(message){lastMessage=message;for(const el of document.querySelectorAll('[data-cloud-status]'))el.textContent=message;const footer=$c('#cloudViewStatus');if(footer)footer.textContent='Mobile: '+message}
@@ -39,6 +39,9 @@ window.SorterDesktopCloud=(()=>{
   for(const el of document.querySelectorAll('[data-backup-previous]'))el.textContent=head?.previous?stamp(head.previous.savedAt):'None yet';
   for(const el of document.querySelectorAll('[data-cleanup-warning]'))el.textContent=cleanupWarning;
   for(const el of document.querySelectorAll('[data-cloud-action="publish"]'))el.disabled=blocked||running||restoring;
+  for(const el of document.querySelectorAll('[data-empty-approval]'))el.hidden=!emptyCandidate;
+  for(const el of document.querySelectorAll('[data-cloud-action="approve-empty"]'))el.disabled=!emptyCandidate||running||restoring||connecting;
+  for(const el of document.querySelectorAll('[data-cloud-paused]'))el.hidden=!blocked||emptyCandidate;
   for(const el of document.querySelectorAll('[data-cloud-action="restore-latest"]'))el.disabled=!head?.latest||running||restoring||connecting;
   for(const el of document.querySelectorAll('[data-cloud-action="restore-previous"]'))el.disabled=!head?.previous||running||restoring||connecting;
  }
@@ -59,7 +62,7 @@ window.SorterDesktopCloud=(()=>{
  const sameProjection=(remote,local)=>{if(!remote)return false;const {publishedAt,...data}=remote.data||{};return JSON.stringify(data)===JSON.stringify(local)||stable(data)===stable(local)};
  function stable(x){if(x===null||typeof x!=='object')return JSON.stringify(x);if(Array.isArray(x))return '['+x.map(stable).join(',')+']';return '{'+Object.keys(x).sort().map(k=>JSON.stringify(k)+':'+stable(x[k])).join(',')+'}'}
  function schedule(ms=900){if(!connected||blocked||restoring)return;clearTimeout(timer);timer=setTimeout(()=>publish(),ms)}
- function afterCommit(){if(connected&&!restoring){dirty=true;if(!blocked){showBackup('Pending upload');showStatus('Pending upload');schedule()}}}
+ function afterCommit(){if(connected&&!restoring){dirty=true;if(emptyCandidate){emptyCandidate=false;blocked=false;emptyApproval=null;updateDetails()}if(!blocked){showBackup('Pending upload');showStatus('Pending upload');schedule()}}}
  const conflict=msg=>{const e=Error(msg);e.conflict=true;return e};
  const currentId=()=>head?.latest.id??null;
  async function setCheckpoint(id){const next={owner:SorterCloud.user().id,id};await writeWorkspaceMeta('cloudCheckpoint',next);checkpoint=next}
@@ -68,7 +71,24 @@ window.SorterDesktopCloud=(()=>{
   catch(e){cleanupWarning='Old backup cleanup pending. Latest and previous backups are retained.'}
   updateDetails()
  }
- function scheduleBlock(message){blocked=true;showBackup(message);showStatus('Protected · not publishing');updateDetails()}
+ const trustedEmpty=(meta,id)=>!!(id&&checkpoint?.owner===SorterCloud.user()?.id&&checkpoint.id===id&&meta?.owner===checkpoint.owner&&meta.id===id);
+ function scheduleBlock(message,offerEmpty=false){blocked=true;emptyCandidate=offerEmpty;emptyApproval=null;showBackup(message);showStatus('Protected · not publishing');updateDetails()}
+ const emptyMessage='Empty workspace protected. Confirm intentional deletion to update the cloud and mobile viewer.';
+ async function approveEmpty(){
+  if(!connected||!blocked||!emptyCandidate||running||connecting||restoring)return;
+  running=true;updateDetails();
+  try{
+   await writeQueue.catch(()=>{});
+   const saved=(await read())||fresh(),meta=await readWorkspaceMeta('cloudCheckpoint'),live=await SorterCloud.backupHead();
+   if(!live||live.latest.id!==currentId()||!trustedEmpty(meta,live.latest.id)){head=live;scheduleBlock('Cloud backup changed or this laptop is no longer verified. Restore latest before syncing.');return}
+   if(!empty(saved)){emptyCandidate=false;blocked=false;dirty=true;showBackup('Pending upload · records present');schedule(0);return}
+   const digest=await SorterBackupCodec.fingerprint(saved);
+   if(!confirm('Publish the empty workspace? This will remove all records from the mobile viewer and make the latest cloud backup empty. Your last nonempty cloud backup will remain as Previous until another changed backup is saved. Export an independent backup if you need it longer. Continue?'))return;
+   emptyApproval={id:live.latest.id,hash:digest,owner:SorterCloud.user().id};emptyCandidate=false;blocked=false;dirty=true;
+   showBackup('Intentional empty sync confirmed · pending upload');showStatus('Pending upload');
+  }catch(e){showBackup('Unable to confirm empty sync · '+(e.message||'Network unavailable'));toast('No online records changed. Try again.')}
+  finally{running=false;updateDetails();if(connected&&!blocked&&dirty)publish(true)}
+ }
  async function publish(force=false){
   if(!connected||blocked||running||restoring||(!dirty&&!force))return;
   running=true;dirty=false;showBackup('Checking latest backup…');showStatus('Checking saved records…');updateDetails();
@@ -82,8 +102,12 @@ window.SorterDesktopCloud=(()=>{
    const localMeta=await readWorkspaceMeta('cloudCheckpoint');
    if(checkpoint&&(localMeta?.owner!==checkpoint.owner||localMeta?.id!==checkpoint.id))throw conflict('Local backup was replaced or another tab changed its checkpoint. Reconnect and review.');
    if(!checkpoint&&localMeta)throw conflict('Local workspace changed. Reconnect and review.');
-   if(empty(saved)&&head&&head.latest.hash!==await SorterBackupCodec.fingerprint(saved))throw conflict('Empty workspace protected. Restore from Cloud to recover your records.');
    const digest=await SorterBackupCodec.fingerprint(saved);
+   if(empty(saved)&&head&&head.latest.hash!==digest){
+    const trusted=trustedEmpty(localMeta,expected);
+    const approved=trusted&&emptyApproval?.id===expected&&emptyApproval.hash===digest&&emptyApproval.owner===SorterCloud.user()?.id;
+    if(!approved){scheduleBlock(trusted?emptyMessage:'Empty workspace protected. Restore from Cloud to recover your records.',trusted);return}
+   }else emptyApproval=null;
    if(!head||digest!==head.latest.hash){
     showBackup('Compressing and uploading…');
     // Reuse a staged ID on retry, never overwrite a committed file.
@@ -100,7 +124,7 @@ window.SorterDesktopCloud=(()=>{
      if(observed?.latest.id===stage.id&&observed.latest.hash===stage.hash)head=observed;
      else{if(e.status===409){await SorterCloud.backupDiscard(stage.id).catch(()=>{});stage=null;head=observed||head;throw conflict('Cloud backup changed. Restore the latest version before syncing.')}throw e}
     }
-    stage=null;updateDetails();
+    stage=null;emptyApproval=null;emptyCandidate=false;updateDetails();
    }
    // A failed local checkpoint write must never authorize later blind overwrites.
    try{await setCheckpoint(head.latest.id);await writeWorkspaceMeta('pendingBackupStage',null)}catch{throw conflict('Online backup saved, but local checkpoint could not be saved. Reconnect to verify.')}
@@ -124,7 +148,7 @@ window.SorterDesktopCloud=(()=>{
  function disconnect(){
   if(running||connecting||restoring){toast('Wait for the current cloud operation to finish.');return false}
   if(stage){toast('Pending upload will be reviewed on the next connection.');stage=null}
-  resumeWanted=false;connected=false;blocked=false;dirty=false;revision=null;lastJSON=null;lastPublished=null;head=null;checkpoint=null;cleanupWarning='';
+  resumeWanted=false;connected=false;blocked=false;dirty=false;emptyCandidate=false;emptyApproval=null;revision=null;lastJSON=null;lastPublished=null;head=null;checkpoint=null;cleanupWarning='';
   clearTimeout(timer);SorterCloud.signout();showStatus('Not connected');showBackup('Not connected');return true;
  }
  function prepareLocalImport(){
@@ -135,7 +159,7 @@ window.SorterDesktopCloud=(()=>{
  const loginForm=()=>`<form id="cloudConnectForm" class="cloud-connect-form"><label>Email<input name="email" type="email" required autocomplete="username" placeholder="Client account email"></label><label>Password<input name="password" type="password" required autocomplete="current-password"></label><label class="cloud-remember"><input name="remember" type="checkbox"> Keep me signed in on this trusted laptop</label><button type="submit" class="primary">Connect mobile view & backup</button><p class="muted" id="cloudConnectError" role="status"></p></form>`;
  function settingsHTML(){
   const user=SorterCloud.user();
-  return `<section class="cloud-settings"><div class="lineitem"><div><b>Online mobile viewing</b><div class="muted" data-cloud-status>${esc(lastMessage)}</div></div><a class="cloud-view-link" href="mobile.html" target="_blank" rel="noopener noreferrer">Open viewer ↗</a></div><div class="lineitem"><div><b>Cloud recovery backup</b><div class="muted" data-backup-status role="status">${esc(backupMessage)}</div></div></div><div class="cloud-backup-details"><div><span>Latest successful backup</span><b data-backup-latest>${esc(stamp(head?.latest.savedAt))}</b></div><div><span>Previous backup</span><b data-backup-previous>${head?.previous?esc(stamp(head.previous.savedAt)):'None yet'}</b></div></div><p class="muted" data-cleanup-warning>${esc(cleanupWarning)}</p><p class="muted">Full compressed recovery files include saved records and any historical attachments or photos. They are private to this account. The mobile viewer shows only its existing record projection.</p>${connected?`<div class="cloud-connected"><b>${esc(user?.email||'Connected')}</b><div class="inline"><button type="button" data-cloud-action="publish" ${blocked?'disabled':''}>Sync now</button><button type="button" data-cloud-action="disconnect">Disconnect</button></div></div>${blocked?'<p class="notice">Automatic publishing is paused to protect existing data. Review the latest or previous backup, or disconnect and reconnect.</p>':''}<div class="lineitem"><div><b>Restore from Cloud</b><div class="muted">Replace laptop records only after confirmation.</div></div><div class="inline"><button type="button" data-cloud-action="restore-latest" ${!head?.latest||running?'disabled':''}>Latest</button><button type="button" data-cloud-action="restore-previous" ${!head?.previous||running?'disabled':''}>Previous</button></div></div>`:loginForm()}<div class="lineitem"><div><b>Pre-restore safety copy</b><div class="muted">Download the laptop data kept before the last cloud restore.</div></div><button type="button" data-cloud-action="safety">Download</button></div><p class="muted">Connect each session, or select Keep me signed in for automatic reconnection on this trusted laptop. Keep independent .sorter files; automatic online backup requires internet and a connected account.</p></section>`;
+  return `<section class="cloud-settings"><div class="lineitem"><div><b>Online mobile viewing</b><div class="muted" data-cloud-status>${esc(lastMessage)}</div></div><a class="cloud-view-link" href="mobile.html" target="_blank" rel="noopener noreferrer">Open viewer ↗</a></div><div class="lineitem"><div><b>Cloud recovery backup</b><div class="muted" data-backup-status role="status">${esc(backupMessage)}</div></div></div><div class="cloud-backup-details"><div><span>Latest successful backup</span><b data-backup-latest>${esc(stamp(head?.latest.savedAt))}</b></div><div><span>Previous backup</span><b data-backup-previous>${head?.previous?esc(stamp(head.previous.savedAt)):'None yet'}</b></div></div><p class="muted" data-cleanup-warning>${esc(cleanupWarning)}</p><p class="muted">Full compressed recovery files include saved records and any historical attachments or photos. They are private to this account. The mobile viewer shows only its existing record projection.</p>${connected?`<div class="cloud-connected"><b>${esc(user?.email||'Connected')}</b><div class="inline"><button type="button" data-cloud-action="publish" ${blocked?'disabled':''}>Sync now</button><button type="button" data-cloud-action="disconnect">Disconnect</button></div></div><p class="notice" data-cloud-paused ${blocked&&!emptyCandidate?'':'hidden'}>Automatic publishing is paused to protect existing data. Review the latest or previous backup, or disconnect and reconnect.</p><div class="notice" data-empty-approval ${emptyCandidate?'':'hidden'}><b>Did you intentionally delete all records?</b><p>Only this verified laptop can confirm an empty sync. The last nonempty copy becomes the previous backup.</p><button type="button" data-cloud-action="approve-empty" ${running||restoring||connecting?'disabled':''}>Sync empty workspace</button></div><div class="lineitem"><div><b>Restore from Cloud</b><div class="muted">Replace laptop records only after confirmation.</div></div><div class="inline"><button type="button" data-cloud-action="restore-latest" ${!head?.latest||running?'disabled':''}>Latest</button><button type="button" data-cloud-action="restore-previous" ${!head?.previous||running?'disabled':''}>Previous</button></div></div>`:loginForm()}<div class="lineitem"><div><b>Pre-restore safety copy</b><div class="muted">Download the laptop data kept before the last cloud restore.</div></div><button type="button" data-cloud-action="safety">Download</button></div><p class="muted">Connect each session, or select Keep me signed in for automatic reconnection on this trusted laptop. Keep independent .sorter files; automatic online backup requires internet and a connected account.</p></section>`;
  }
  async function establish(user,interactive,form){
    const remote=await SorterCloud.load();head=await SorterCloud.backupHead();await writeQueue.catch(()=>{});
@@ -144,12 +168,12 @@ window.SorterDesktopCloud=(()=>{
    const pending=await readWorkspaceMeta('pendingBackupStage');
    if(pending?.owner===user.id){await SorterCloud.backupDiscard(pending.id);await writeWorkspaceMeta('pendingBackupStage',null)}
    revision=remote?.revision??null;lastJSON=sameProjection(remote,local)?JSON.stringify(local):null;lastPublished=remote?.data?.publishedAt||null;
-   connected=true;blocked=false;checkpoint=meta||null;dirty=false;
+   connected=true;blocked=false;checkpoint=meta||null;dirty=false;emptyCandidate=false;emptyApproval=null;
    if(head){
     const digest=await SorterBackupCodec.fingerprint(saved);
     if(meta?.owner&&meta.owner!==user.id)scheduleBlock('This laptop is linked to another account. Restore the correct cloud copy to proceed.');
     else if(digest===head.latest.hash){await setCheckpoint(head.latest.id);dirty=true;showBackup('Connected · verifying latest backup')}
-    else if(meta?.owner===user.id&&meta.id===head.latest.id&&!empty(saved)){dirty=true;showBackup('Connected · pending backup')}
+    else if(meta?.owner===user.id&&meta.id===head.latest.id){if(empty(saved))scheduleBlock(emptyMessage,true);else{dirty=true;showBackup('Connected · pending backup')}}
     else scheduleBlock('Existing cloud backup protected. Choose Restore from Cloud before publishing.');
    }else if(meta?.owner&&meta.owner!==user.id){
     scheduleBlock('This laptop is linked to another account. Use the original account.')
@@ -209,9 +233,9 @@ window.SorterDesktopCloud=(()=>{
    const oldState=state,nextCheckpoint={owner:SorterCloud.user().id,id:current.latest.id};
    state=next;
    try{await persist({cloudCheckpoint:nextCheckpoint,safetyCopy:{format:'Sorter backup',exportedAt:new Date().toISOString(),data:local},skipCloud:true})}catch(e){state=oldState;throw e}
-   checkpoint=nextCheckpoint;blocked=false;dirty=false;stage=null;await writeWorkspaceMeta('pendingBackupStage',null).catch(()=>{});revision=viewer?.revision??null;lastJSON=sameProjection(viewer,projection(next))?JSON.stringify(projection(next)):null;
+   checkpoint=nextCheckpoint;blocked=false;dirty=false;stage=null;emptyCandidate=false;emptyApproval=null;await writeWorkspaceMeta('pendingBackupStage',null).catch(()=>{});revision=viewer?.revision??null;lastJSON=sameProjection(viewer,projection(next))?JSON.stringify(projection(next)):null;
    expanded.clear();selectedPerson=null;search='';modal.close();render();showBackup('Restored · '+stamp(entry.savedAt));showStatus('Connected · sync after review');toast('Cloud backup restored. Records are editable.');
-  }catch(e){showBackup('Restore failed · '+(e.message||'Unknown error'));toast('Restore failed. Laptop records were not replaced.');if(e.conflict)blocked=true}
+  }catch(e){showBackup('Restore failed · '+(e.message||'Unknown error'));toast('Restore failed. Laptop records were not replaced.');if(e.conflict){blocked=true;emptyCandidate=false;emptyApproval=null}}
   finally{restoring=false;modal.inert=false;updateDetails();if(dirty&&!blocked&&connected)schedule()}
  }
  async function downloadSafety(){try{const val=await readWorkspaceMeta('preCloudRestore');if(!val){toast('No pre-restore safety copy yet.');return}download(new Blob([JSON.stringify(val)],{type:'application/json'}),'Sorter-before-cloud-restore.sorter');toast('Safety copy exported.')}catch{toast('Unable to read safety copy.')}}
@@ -221,6 +245,7 @@ window.SorterDesktopCloud=(()=>{
   const action=b.dataset.cloudAction;
   if(action==='publish'){dirty=true;publish(true)}
   else if(action==='disconnect'&&disconnect())settings();
+  else if(action==='approve-empty')approveEmpty();
   else if(action==='restore-latest')restoreCloud('latest');
   else if(action==='restore-previous')restoreCloud('previous');
   else if(action==='safety')downloadSafety();
