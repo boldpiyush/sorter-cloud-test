@@ -1,0 +1,112 @@
+SORTER V28 ONLINE-5 — RECOVERY BACKUP
+===================================
+Before updating the client's working installation, export a fresh .sorter file
+and copy it somewhere independent (a separate drive or trusted cloud storage).
+Do not test with the only copy of real records.
+
+ONE-TIME SUPABASE SETUP
+1. Open the SAME Supabase project used by Online-4 (no Cloudflare/new project).
+2. Open SQL Editor > New query. Open SETUP-CLOUD-BACKUP.sql from this package,
+   paste its entire contents into the editor, then click Run.
+   This adds a private Storage bucket, two owner-scoped metadata tables,
+   restrictive Storage policies, and atomic version-management functions.
+   It does NOT delete or change the existing sorter_workspaces viewing table.
+3. In Storage, confirm sorter-recovery-v1 is PRIVATE and the global file size
+   limit supports the intended backups (up to 50 MB on the free plan).
+   Run the read-only checks in VERIFY-CLOUD-SECURITY.txt for the existing
+   sorter_workspaces policies. Never use a public bucket or service-role key.
+4. Before real records: create two separate fictional Supabase Auth accounts.
+   Publish test data from one. Verify the other cannot see its viewer records,
+   backup files, or metadata. Test restoration and ownership policies in the
+   actual project. The supplied SQL was not executed against the live project.
+
+UPDATE THE WEBSITE
+5. Upload the runtime website files from the ZIP to the same GitHub Pages
+   repository/branch/root. Do not change the existing URL or browser profile.
+   Website runtime files: index.html, app.js, cloud.js, cloud-desktop.js,
+   style.css, sw.js, mobile.html, mobile.js, mobile.css, manifest.webmanifest,
+   logo.svg, icon.svg, icon-192.png, icon-512.png.
+   SQL, tests and documentation are for setup/verification, not required online.
+   Never upload client .sorter files or personal data to your public repo.
+6. Wait for GitHub Pages deployment. Close old Sorter tabs and reopen/reload.
+   The service worker cache version was updated. If the old interface remains,
+   close all Sorter tabs and reopen; DO NOT clear site data (it holds local data).
+   Verify the local records are still present before connecting.
+7. On the ORIGINAL up-to-date client laptop, open Settings and sign in.
+   Select "Keep me signed in on this trusted laptop" if desired. It stores
+   session tokens, not the password, and resumes on reopen when possible.
+   Confirm the initial full recovery backup. If existing viewer data differs,
+   verify this is the latest correct laptop before confirming.
+8. Wait for "Backup: Saved" and the latest successful backup time in Settings.
+   Verify "Mobile: Up to date" separately. Sync now is still available.
+
+HOW IT WORKS
+- Saves go to local IndexedDB first, then automatically queue the online backup
+  while connected. New saves are debounced; a failed upload preserves local data
+  and retries while the app is open. No automatic processing when app is closed.
+- Online recovery is a full validated .sorter JSON snapshot, gzip-compressed,
+  including historical attachments and photos if present. The private bucket
+  holds immutable files; a server-atomic pointer makes the new one latest and
+  the old latest previous. Older committed versions are queued for cleanup.
+  Cleanup failures are shown separately and retried on later sync. Interrupted
+  uploads may leave uncommitted files, especially if the laptop is lost before
+  reconnecting. Do not delete Storage objects by directly deleting SQL rows;
+  use Storage API/dashboard after verifying they are not referenced.
+- An unchanged sync does not rotate versions. Original JSON uses SHA-256 for
+  corruption detection and is validated before restore. Server time is displayed
+  in IST; the latest success date stays visible even if a later upload is pending.
+- Cloud data is protected by owner-based RLS and immutable version IDs.
+  A device that has never restored or synced the latest version cannot replace
+  an existing full cloud backup. A stale device retains its unsynced local edits;
+  manually export them before restoring. There is no automatic data merge.
+- This is one editing laptop at a time, not collaborative multi-device editing.
+  Keep one editing tab open. Older Sorter versions should not still publish.
+- Importing an offline .sorter file disconnects and clears its cloud lineage.
+  If an existing full backup differs, publishing is paused on reconnect rather
+  than blindly overwriting it. Keep your imported copy and review the cloud.
+- 50 MB compressed maximum per backup (subject to project Storage settings)
+  and 100 MB uncompressed safety limit. Uploads are separate from the legacy
+  mobile projection, which still has its 4 MB per-request cap. A backup can
+  succeed even if the viewer cannot update due to that cap; its status is
+  independent. A future record-level viewer sync would address that limit.
+- Supabase free plan quotas and inactivity pauses still apply; maintain your
+  independent local files. A same-account phone has the account's API
+  permissions, although the mobile UI displays records read-only. Do not share
+  owner credentials with someone who should not have ability to access backups.
+- Automatic overwriting of a laptop backup FILE is not added in Online-5;
+  existing manual Save file and Load file remain. The requested automatic
+  online backup is separate from the browser's automatic local record save.
+
+RECOVERY ON ANOTHER LAPTOP
+1. Open the same Sorter website. Settings > Connect mobile view & backup.
+2. Sign in using the same account. Empty/new laptop is blocked from publishing.
+3. Under Restore from Cloud choose Latest (or Previous for an earlier version).
+   The app downloads, decompresses and verifies the file. Review displayed date
+   and record counts, then confirm the replacement. The old laptop data is
+   stored as a pre-restore safety copy which can be downloaded in Settings.
+4. Records are editable after restore. Click Sync now if mobile needs updating.
+   Restoring Previous intentionally changes the working laptop to earlier data;
+   the next saved record or Sync now promotes it as latest, preserving the
+   former latest as previous. It does not silently publish on restore.
+
+TEST CHECKLIST BEFORE CLIENT HANDOVER
+- Create dummy employees, material entries, Party payments; see latest time.
+- Save again: previous date changes; unchanged Sync now must not rotate backups.
+- Disconnect internet, save locally, reconnect, confirm backup catches up.
+- Reopen with remembered login and check automatic reconnect.
+- New browser profile or device: ensure publishing is paused on empty data.
+- Restore Latest and Previous; cancel once before confirming. Check balances,
+  history, historical attachments and safety copy. Test reconnecting a stale
+  device, and importing a deliberately outdated local file.
+- Check private bucket/metadata RLS using two independent dummy accounts.
+- Verify the original mobile view continues to work and refresh remains signed in.
+- Inspect Storage. Successful cleanup should leave only two committed version
+  files per owner (one until a second distinct backup exists).
+
+AUTOMATED TESTS
+  node test-online.cjs
+  node test-cloud-recovery.cjs
+Both passed in a mocked environment. Real browser/Supabase/RLS testing remains
+required. An additional browser test script test-cloud-recovery-browser.cjs
+uses Playwright + Chromium with mock HTTP routes; this environment's Chromium
+binary was unavailable, so that optional script could not be executed here.

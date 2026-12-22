@@ -302,3 +302,12 @@ dialog.sheet-dialog{max-width:min(1600px,calc(100vw - 32px));width:100%;max-heig
 .statement-period-label select{min-width:140px;background:white;border:1px solid var(--line);padding:8px}
 .statement-month-list{margin-top:12px}
 .statement-month-option:has(input:checked){background:#eee8fb;border-color:#c8b4f2}
+.cloud-backup-details{display:grid;gap:8px;padding:12px 0}
+.cloud-backup-details>div{display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap}
+.cloud-backup-details>div>span{color:var(--muted);font-size:.85rem}
+.cloud-backup-details>div>b{font-size:.85rem}
+#cloudBackupStatus{font-size:inherit}
+
+.cloud-connect-form label.cloud-remember{grid-column:1/-1;flex-direction:row;align-items:center;gap:8px}
+.cloud-connect-form .cloud-remember input{width:auto;flex-shrink:0}
+footer{flex-wrap:wrap}

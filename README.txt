@@ -1,3 +1,5 @@
+V28 ONLINE-5: READ START-HERE.txt FIRST. The new recovery backup system supersedes prior statements that cloud sync is viewer-only and that laptop sessions must always be memory-only. All earlier UI features are preserved.
+
 SORTER v7 — LOCAL-FIRST PROTOTYPE
 
 HOST ON GITHUB PAGES
@@ -149,7 +151,8 @@ HOW TO SET UP
    the existing cloud copy only after explicit consent. Never publish an empty
    workspace over a real cloud copy by mistake.
 5. After a successful publish, open <your-hosted-folder>/mobile.html on a phone.
-   Sign in with the same account. Tap Refresh or allow auto refresh every 20s
+   Sign in with the same account once per mobile browser. The viewer remembers
+   the session on that browser; Sign out clears it. Tap Refresh or allow auto refresh every 20s
    while the page is visible. The top status displays the laptop's last published
    time in IST; it is not a live-data guarantee. If refresh fails, the app says
    it is showing the last loaded copy. No mobile records are stored offline.
@@ -199,8 +202,14 @@ DATA AND SYNC
   silently replacing a changed cloud copy. On a revision conflict, retain local
   records; reconnect and confirm which cloud copy will be replaced. Initial
   publication explicitly confirms any existing cloud copy replacement.
-- Cloud session tokens are held in memory; connecting on the laptop is needed
-  once per open session. Disconnection stops future publications but does NOT
+- Laptop cloud session tokens remain memory-only; connecting is needed once
+  per open laptop session. The mobile viewer remembers only the Supabase access
+  and refresh tokens, expiry and user identity in browser local storage (never
+  the password or records), renewing tokens as needed. Sign out clears the local
+  session and attempts to revoke just that server session, not other devices.
+  Use a private trusted phone; clear browser storage or sign out on shared devices.
+  Browser storage restrictions, invalidation or expiry may require sign-in again.
+  Disconnection stops future publications but does NOT
   erase the previously published cloud copy. Use the Supabase account/admin UI
   if access must be revoked or existing records reliably removed.
 - Max published JSON body 4 MB (same cap as the earlier prototype). A bigger
