@@ -1,4 +1,4 @@
-const CACHE='sorter-shell-v28-online-6';
+const CACHE='sorter-shell-v28-online-7';
 const SHELL=['./','./index.html','./style.css','./app.js','./cloud.js','./cloud-desktop.js','./mobile.html','./mobile.css','./mobile.js','./manifest.webmanifest','./icon.svg','./logo.svg','./icon-192.png','./icon-512.png'];
 const FONT_CSS='https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap';
 // Font loading is optional. Never block installation if Google's font service is unavailable.
